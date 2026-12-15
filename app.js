@@ -68,6 +68,7 @@
   }
 
   // ------------------------------------------------------------------ exam helpers
+  const examLabel = e => [e.subject, e.class_name, e.name].filter(Boolean).join(' · ');
   const hasKey = e => e.answer_key && Object.keys(e.answer_key).length > 0;
   const setNames = e => (e.num_sets > 1 ? 'ABCD'.slice(0, e.num_sets).split('') : ['A']);
   const keyOf = e => ({ sets: e.answer_key, points: e.points, dropped: e.dropped || [] });
@@ -86,7 +87,7 @@
     [/^\/login$/, viewLogin, false], [/^\/signup$/, viewSignup, false],
     [/^\/home$/, viewHome], [/^\/new$/, viewNewExam], [/^\/account$/, viewAccount],
     [/^\/exam\/(\d+)$/, viewExam], [/^\/exam\/(\d+)\/key$/, viewKey], [/^\/exam\/(\d+)\/sheet$/, viewSheet],
-    [/^\/exam\/(\d+)\/scan$/, viewScan], [/^\/exam\/(\d+)\/summary$/, viewSummary],
+    [/^\/exam\/(\d+)\/scan$/, viewScan], [/^\/scan$/, viewScan], [/^\/exam\/(\d+)\/summary$/, viewSummary],
     [/^\/sub\/(\d+)$/, viewSub], [/^\/sub\/(\d+)\/review$/, viewReview],
   ];
   async function render() {
@@ -208,15 +209,27 @@
   }
 
   // ------------------------------------------------------------------ หน้าแรก
+  let homeFilter = { subject: null, q: '' };   // subject null = ทั้งหมด
   async function viewHome() {
     const u = db.user(), exams = await db.listExams();
     const cur = exams[0];
+    const subjects = [...new Set(exams.map(e => e.subject || ''))].sort((a, b) => (a || '~').localeCompare(b || '~', 'th'));
+    if (homeFilter.subject !== null && !subjects.includes(homeFilter.subject)) homeFilter.subject = null;
     const item = e => {
       const badge = e.review ? `<div class="badge b-warn">${e.review}</div>`
         : e.scanned ? `<div class="badge b-ok">${I.check}</div>` : `<div class="badge b-blue">${e.num_questions}</div>`;
-      const sub = e.review ? `<span style="color:var(--warn)">มี ${e.review} แผ่นรอครูตรวจ</span>`
-        : `<span>ตรวจแล้ว ${e.scanned} คน${e.avg !== null ? ` · เฉลี่ย ${fmt(e.avg)}` : ''}${hasKey(e) ? '' : ' · ยังไม่มีเฉลย'}</span>`;
+      const sub = e.review ? `<span style="color:var(--warn)">${esc(e.class_name ? e.class_name + ' · ' : '')}มี ${e.review} แผ่นรอครูตรวจ</span>`
+        : `<span>${esc(e.class_name ? e.class_name + ' · ' : '')}ตรวจแล้ว ${e.scanned} คน${e.avg !== null ? ` · เฉลี่ย ${fmt(e.avg)}` : ''}${hasKey(e) ? '' : ' · ยังไม่มีเฉลย'}</span>`;
       return `<button class="item" data-go="/exam/${e.id}">${badge}<div class="t"><b>${esc(e.name)}</b>${sub}</div>${I.chev}</button>`;
+    };
+    const drawList = () => {
+      const q = homeFilter.q.trim().toLowerCase();
+      const shown = exams.filter(e => (homeFilter.subject === null || (e.subject || '') === homeFilter.subject)
+        && (!q || [e.subject, e.class_name, e.name].join(' ').toLowerCase().includes(q)));
+      const groups = subjects.map(s => [s, shown.filter(e => (e.subject || '') === s)]).filter(([, l]) => l.length);
+      $('#list').innerHTML = shown.length ? groups.map(([s, l]) => `
+        <div class="col" style="gap:10px"><div class="row between"><h2>${esc(s || 'ไม่ระบุวิชา')}</h2><span class="muted small">${l.length} การสอบ</span></div>
+        <div class="list">${l.map(item).join('')}</div></div>`).join('') : '<p class="muted">ไม่พบการสอบที่ค้นหา</p>';
     };
     $app.innerHTML = `
       <div class="row between">
@@ -228,50 +241,78 @@
       <div class="hero">
         <div class="row between" style="align-items:flex-start">
           <div class="col" style="gap:2px;min-width:0"><span class="small" style="opacity:.9">ล่าสุด</span>
-            <b style="font-size:21px">${esc(cur.name)}</b><span class="small" style="opacity:.9">${cur.num_questions} ข้อ</span></div>
+            <b style="font-size:21px">${esc(examLabel(cur))}</b><span class="small" style="opacity:.9">${cur.num_questions} ข้อ</span></div>
           <span class="pill">ตรวจแล้ว ${cur.scanned}</span>
         </div>
         <button class="btn" data-go="${hasKey(cur) ? `/exam/${cur.id}/scan` : `/exam/${cur.id}/key`}">${hasKey(cur) ? I.scan + 'สแกนต่อ' : 'ใส่เฉลยก่อนสแกน'}</button>
       </div>
-      <div class="row between"><h2>การสอบทั้งหมด</h2></div>
-      <div class="list">${exams.map(item).join('')}</div>` : `
+      ${exams.length > 1 ? `<button class="btn secondary" data-go="/scan">${I.scan} สแกนรวมทุกวิชา (แอปแยกให้เอง)</button>` : ''}
+      ${exams.length > 5 ? `<input type="text" id="q" placeholder="ค้นหาวิชา ห้อง หรือชื่อการสอบ" value="${esc(homeFilter.q)}" aria-label="ค้นหา">` : ''}
+      ${subjects.length > 1 ? `<div class="chips" id="chips"><button class="chip ${homeFilter.subject === null ? 'on' : ''}" data-all="1">ทั้งหมด</button>${subjects.map(s =>
+        `<button class="chip ${homeFilter.subject === s ? 'on' : ''}" data-s="${esc(s)}">${esc(s || 'ไม่ระบุวิชา')}</button>`).join('')}</div>` : ''}
+      <div id="list" class="col" style="gap:18px"></div>` : `
       <div class="card" style="align-items:center;text-align:center;padding:28px 20px">
         <div class="avatar" style="width:64px;height:64px">${I.scan}</div>
         <h2>เริ่มจากสร้างการสอบ</h2>
-        <p class="muted">ตั้งจำนวนข้อ ใส่เฉลย พิมพ์กระดาษคำตอบ แล้วสแกนได้เลย</p>
+        <p class="muted">ตั้งวิชา จำนวนข้อ ใส่เฉลย พิมพ์กระดาษคำตอบ แล้วสแกนได้เลย</p>
       </div>`}
       <div class="grow"></div>
       <button class="btn ${cur ? 'dashed' : ''}" data-go="/new">${I.plus} สร้างการสอบใหม่</button>`;
+    if (!cur) return;
+    drawList();
+    const chips = $('#chips');
+    if (chips) chips.onclick = ev => {
+      const b = ev.target.closest('.chip'); if (!b) return;
+      homeFilter.subject = b.dataset.all ? null : b.dataset.s;
+      chips.querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c === b)); drawList();
+    };
+    const qi = $('#q'); if (qi) qi.oninput = () => { homeFilter.q = qi.value; drawList(); };
   }
 
-  // ------------------------------------------------------------------ สร้างการสอบ
+  // ------------------------------------------------------------------ สร้าง / แก้ไขการสอบ
+  function examFields(st, subjects, classes) {
+    return `
+      <label class="f">วิชา<input type="text" id="subject" list="dl-subj" value="${esc(st.subject || '')}" placeholder="เช่น คณิตศาสตร์" autocomplete="off"></label>
+      <datalist id="dl-subj">${subjects.map(s => `<option value="${esc(s)}">`).join('')}</datalist>
+      <label class="f">ห้อง (ถ้ามี)<input type="text" id="class_name" list="dl-class" value="${esc(st.class_name || '')}" placeholder="เช่น ม.2/3" autocomplete="off"></label>
+      <datalist id="dl-class">${classes.map(s => `<option value="${esc(s)}">`).join('')}</datalist>
+      <label class="f">ชื่อการสอบ<input type="text" id="name" value="${esc(st.name || '')}" placeholder="เช่น กลางภาค 1/2569"></label>`;
+  }
+  const readFields = st => ['subject', 'class_name', 'name'].forEach(k => { const el = $('#' + k); if (el) el.oninput = () => (st[k] = el.value); });
+
   async function viewNewExam() {
-    const st = { n: 40, c: 4, s: 1 };
+    const all = await db.listExams();
+    const subjects = [...new Set(all.map(e => e.subject).filter(Boolean))];
+    const classes = [...new Set(all.map(e => e.class_name).filter(Boolean))];
+    const st = { n: 40, c: 4, s: 1, subject: homeFilter.subject || '', class_name: '', name: '' };
     const draw = () => {
       $app.innerHTML = `${topbar('สร้างการสอบใหม่', '/home', undefined, I.close)}
-        <label class="f">1. ชื่อการสอบ<input type="text" id="name" value="${esc(st.name || '')}" placeholder="เช่น คณิต ม.2/3 กลางภาค"></label>
-        <div class="col"><b style="font-size:15px">2. จำนวนข้อ (สูงสุด 100)</b>
+        ${examFields(st, subjects, classes)}
+        <div class="col"><b style="font-size:15px">จำนวนข้อ (สูงสุด 100)</b>
           <div class="stepper"><button data-d="-5" aria-label="ลด 5 ข้อ">−</button><b>${st.n} <span class="muted small">ข้อ</span></b><button data-d="5" aria-label="เพิ่ม 5 ข้อ">+</button></div>
           <input type="number" id="n" min="1" max="100" value="${st.n}" aria-label="จำนวนข้อ"></div>
-        <div class="col"><b style="font-size:15px">3. ตัวเลือกต่อข้อ</b>
+        <div class="col"><b style="font-size:15px">ตัวเลือกต่อข้อ</b>
           <div class="seg" id="c">${[4, 5].map(v => `<button data-v="${v}" class="${st.c === v ? 'on' : ''}">${v} ตัว (${THAI.slice(0, v).split('').join(' ')})</button>`).join('')}</div></div>
-        <div class="col"><b style="font-size:15px">4. ข้อสอบมีกี่ชุด</b>
+        <div class="col"><b style="font-size:15px">ข้อสอบมีกี่ชุด</b>
           <div class="seg" id="s">${[1, 2, 3, 4].map(v => `<button data-v="${v}" class="${st.s === v ? 'on' : ''}">${v === 1 ? 'ชุดเดียว' : v + ' ชุด'}</button>`).join('')}</div></div>
-        <p class="muted small">สร้างแล้วเปลี่ยนจำนวนข้อ/ตัวเลือกไม่ได้ เพราะกระดาษคำตอบจะพิมพ์ตามนี้</p>
+        <p class="muted small">สร้างแล้วเปลี่ยนจำนวนข้อ/ตัวเลือกไม่ได้ เพราะกระดาษคำตอบจะพิมพ์ตามนี้ (วิชา ห้อง ชื่อ แก้ได้ภายหลัง)</p>
         <div id="err" class="err hidden"></div>
         <div class="grow"></div>
         <button class="btn" id="ok">ถัดไป: ใส่เฉลย</button>`;
-      $('#name').oninput = e => (st.name = e.target.value);
+      readFields(st);
       $app.querySelectorAll('[data-d]').forEach(b => (b.onclick = () => { st.n = Math.min(100, Math.max(5, st.n + +b.dataset.d)); draw(); }));
       $('#n').onchange = e => { st.n = Math.min(100, Math.max(1, Math.round(+e.target.value || 1))); draw(); };
       $('#c').onclick = e => { const b = e.target.closest('[data-v]'); if (b) { st.c = +b.dataset.v; draw(); } };
       $('#s').onclick = e => { const b = e.target.closest('[data-v]'); if (b) { st.s = +b.dataset.v; draw(); } };
       $('#ok').onclick = async () => {
-        const name = (st.name || '').trim();
-        if (!name) { const er = $('#err'); er.textContent = 'ตั้งชื่อการสอบก่อน'; er.classList.remove('hidden'); return; }
+        const fail = m => { const er = $('#err'); er.textContent = m; er.classList.remove('hidden'); };
+        const subject = st.subject.trim(), name = st.name.trim();
+        if (!subject) return fail('ใส่ชื่อวิชาก่อน');
+        if (!name) return fail('ตั้งชื่อการสอบก่อน');
         $('#ok').disabled = true;
         try {
-          const e = await db.createExam({ name, num_questions: st.n, num_choices: st.c, num_sets: st.s, answer_key: {}, dropped: [] });
+          const e = await db.createExam({ subject, class_name: st.class_name.trim(), name, num_questions: st.n,
+            num_choices: st.c, num_sets: st.s, answer_key: {}, dropped: [] });
           go(`/exam/${e.id}/key`);
         } catch (err) { toast(err.message); $('#ok').disabled = false; }
       };
@@ -279,13 +320,37 @@
     draw();
   }
 
+  async function editExamInfo(e) {
+    const all = await db.listExams();
+    const subjects = [...new Set(all.map(x => x.subject).filter(Boolean))];
+    const classes = [...new Set(all.map(x => x.class_name).filter(Boolean))];
+    const st = { subject: e.subject || '', class_name: e.class_name || '', name: e.name };
+    const v = await modal(`<h2>แก้ไขข้อมูลการสอบ</h2>
+      <label class="f">วิชา<input type="text" id="m-subject" list="m-dl1" value="${esc(st.subject)}"></label>
+      <datalist id="m-dl1">${subjects.map(s => `<option value="${esc(s)}">`).join('')}</datalist>
+      <label class="f">ห้อง<input type="text" id="m-class" list="m-dl2" value="${esc(st.class_name)}"></label>
+      <datalist id="m-dl2">${classes.map(s => `<option value="${esc(s)}">`).join('')}</datalist>
+      <label class="f">ชื่อการสอบ<input type="text" id="m-name" value="${esc(st.name)}"></label>
+      <button class="btn" id="m-ok">บันทึก</button><button class="btn secondary" data-v="">ยกเลิก</button>`,
+      (m, done) => (m.querySelector('#m-ok').onclick = () => done(JSON.stringify({
+        subject: m.querySelector('#m-subject').value.trim(), class_name: m.querySelector('#m-class').value.trim(),
+        name: m.querySelector('#m-name').value.trim() }))));
+    if (!v) return false;
+    const p = JSON.parse(v);
+    if (!p.subject || !p.name) { toast('ต้องมีวิชาและชื่อการสอบ'); return false; }
+    await db.updateExam(e.id, p); toast('บันทึกแล้ว'); return true;
+  }
+
   // ------------------------------------------------------------------ รายละเอียดการสอบ
   async function viewExam(id) {
     const [e, subs] = await Promise.all([db.getExam(id), db.listSubs(id)]);
     const review = subs.filter(s => s.needs_review).length;
-    $app.innerHTML = `${topbar(e.name, '/home')}
+    const pencil = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>';
+    $app.innerHTML = `${topbar(e.subject || e.name, '/home', `<button class="icon-btn" id="edit" aria-label="แก้ไขข้อมูลการสอบ">${pencil}</button>`)}
       <div class="hero">
-        <div class="row between"><span>${e.num_questions} ข้อ · ${e.num_choices} ตัวเลือก${e.num_sets > 1 ? ` · ${e.num_sets} ชุด` : ''}</span>
+        <div class="row between" style="align-items:flex-start">
+          <div class="col" style="gap:2px;min-width:0"><b style="font-size:20px">${esc(e.name)}</b>
+            <span class="small" style="opacity:.9">${esc(e.class_name ? e.class_name + ' · ' : '')}${e.num_questions} ข้อ · ${e.num_choices} ตัวเลือก${e.num_sets > 1 ? ` · ${e.num_sets} ชุด` : ''}</span></div>
           <span class="pill">ตรวจแล้ว ${subs.length}</span></div>
         ${hasKey(e) ? `<button class="btn" data-go="/exam/${e.id}/scan">${I.scan} สแกนกระดาษคำตอบ</button>`
           : `<button class="btn" data-go="/exam/${e.id}/key">ใส่เฉลยก่อนสแกน</button>`}
@@ -296,6 +361,7 @@
         <button class="stat" data-go="/exam/${e.id}/sheet" style="text-align:left"><span class="muted small">กระดาษคำตอบ</span><b style="font-size:17px">พิมพ์</b></button>
         <button class="stat" data-go="/exam/${e.id}/summary" style="text-align:left" ${subs.length ? '' : 'disabled'}><span class="muted small">ผลสรุป</span><b style="font-size:17px">ดู/ส่งออก</b></button>
       </div>
+      <p class="muted small">รหัสการสอบบนกระดาษ: <b>${e.id & 0xFFFF}</b> — แอปใช้รหัสนี้แยกว่ากระดาษเป็นของการสอบไหน</p>
       <h2>นักเรียน (${subs.length})</h2>
       <div class="list">${subs.length ? subs.map(s => `
         <button class="item" data-go="/sub/${s.id}">
@@ -304,8 +370,9 @@
         </button>`).join('') : '<p class="muted">ยังไม่ได้สแกน</p>'}</div>
       <div class="grow"></div>
       <button class="link" id="del" style="color:var(--bad)">ลบการสอบนี้</button>`;
+    $('#edit').onclick = async () => { if (await editExamInfo(e)) render(); };
     $('#del').onclick = async () => {
-      if (await confirmBox('ลบการสอบ?', `"${e.name}" และผลตรวจ ${subs.length} คนจะถูกลบ`, 'ลบ', true)) {
+      if (await confirmBox('ลบการสอบ?', `"${examLabel(e)}" และผลตรวจ ${subs.length} คนจะถูกลบ`, 'ลบ', true)) {
         await db.deleteExam(e.id); toast('ลบแล้ว'); go('/home');
       }
     };
@@ -320,7 +387,7 @@
     const filled = s => key[s].filter(a => a.length).length;
 
     const draw = () => {
-      $app.innerHTML = `${topbar('เฉลย · ' + e.name, `/exam/${e.id}`)}
+      $app.innerHTML = `${topbar('เฉลย · ' + examLabel(e), `/exam/${e.id}`)}
         ${names.length > 1 ? `<div class="seg" id="sets">${names.map(s => `<button data-v="${s}" class="${s === cur ? 'on' : ''}">ชุด ${s} (${filled(s)}/${n})</button>`).join('')}</div>` : ''}
         <div class="card" style="gap:10px">
           <div class="row between"><b>แตะคำตอบที่ถูกของแต่ละข้อ</b><span class="muted small">${filled(cur)}/${n}</span></div>
@@ -400,11 +467,11 @@
     $app.innerHTML = `${topbar('กระดาษคำตอบ', `/exam/${e.id}`)}${loading('กำลังโหลดตัวสร้างกระดาษ… (ครั้งแรกใช้เวลาสักครู่)')}`;
     const O = await loadCV();
     const L = O.SheetLayout.auto(e.num_questions, e.num_choices, e.num_sets);
-    const mat = O.renderSheet(L, 'ANSWER SHEET  #' + e.id);
+    const mat = O.renderSheet(L, 'ANSWER SHEET', e.id);
     const cvs = document.createElement('canvas'); window.cv.imshow(cvs, mat); mat.delete();
     const url = cvs.toDataURL('image/png');
     $app.innerHTML = `${topbar('กระดาษคำตอบ', `/exam/${e.id}`)}
-      <p class="muted">${esc(e.name)} · ${e.num_questions} ข้อ — พิมพ์ขนาด A4 เต็มหน้า ห้ามย่อ/ขยาย และให้เห็นสี่เหลี่ยมดำครบ 4 มุม</p>
+      <p class="muted">${esc(examLabel(e))} · ${e.num_questions} ข้อ · รหัสการสอบ ${e.id & 0xFFFF} — พิมพ์ขนาด A4 เต็มหน้า ห้ามย่อ/ขยาย และให้เห็นสี่เหลี่ยมดำครบ 4 มุม</p>
       <div id="print-area"><img class="sheet-preview" src="${url}" alt="ตัวอย่างกระดาษคำตอบ"></div>
       <button class="btn" id="print">พิมพ์</button>
       <a class="btn secondary" href="${url}" download="answer-sheet-${e.id}.png">${I.down} ดาวน์โหลดรูป (PNG)</a>`;
@@ -422,17 +489,16 @@
     }
     return out;
   }
-  function processMat(O, mat, exam) {
+  function readWarped(O, warped, exam) {
     const L = O.SheetLayout.auto(exam.num_questions, exam.num_choices, exam.num_sets);
-    const warped = O.warpSheet(mat, L);                 // throws SheetNotFoundError
-    try {
-      const r = O.readSheet(warped, L);
-      const qs = r.answers.map((a, i) => (['multiple', 'uncertain'].includes(a.status) ? i + 1 : 0)).filter(Boolean);
-      return { studentId: r.studentId, idOk: r.idOk, examSet: r.examSet, setOk: r.setOk,
-        answers: r.answers.map(a => ({ status: a.status, choice: a.choice })), crops: cropRows(O, warped, L, qs) };
-    } finally { warped.delete(); }
+    const r = O.readSheet(warped, L);
+    const qs = r.answers.map((a, i) => (['multiple', 'uncertain'].includes(a.status) ? i + 1 : 0)).filter(Boolean);
+    return { studentId: r.studentId, idOk: r.idOk, examSet: r.examSet, setOk: r.setOk,
+      answers: r.answers.map(a => ({ status: a.status, choice: a.choice })), crops: cropRows(O, warped, L, qs) };
   }
-  async function readImageFile(O, file, exam) {
+  // warp ใช้แค่มุม 4 จุด + แถบบอกทิศ ซึ่งเหมือนกันทุก layout → อ่านรหัสการสอบได้ก่อนรู้ว่าเป็นการสอบไหน
+  const warpAny = (O, mat) => O.warpSheet(mat, O.SheetLayout.auto(1));
+  async function fileToMat(file) {
     const img = await new Promise((res, rej) => {
       const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('เปิดไฟล์ภาพไม่ได้'));
       i.src = URL.createObjectURL(file);
@@ -440,8 +506,38 @@
     const s = Math.min(1, 2400 / Math.max(img.naturalWidth, img.naturalHeight));
     const cvs = document.createElement('canvas'); cvs.width = Math.round(img.naturalWidth * s); cvs.height = Math.round(img.naturalHeight * s);
     cvs.getContext('2d').drawImage(img, 0, 0, cvs.width, cvs.height); URL.revokeObjectURL(img.src);
-    const mat = window.cv.imread(cvs);
-    try { return processMat(O, mat, exam); } finally { mat.delete(); }
+    return window.cv.imread(cvs);
+  }
+  async function readImageFile(O, file, exam) {          // ใช้ตอนสแกนกระดาษเฉลย (ไม่สนรหัส)
+    const mat = await fileToMat(file);
+    try { const w = warpAny(O, mat); try { return readWarped(O, w, exam); } finally { w.delete(); } }
+    finally { mat.delete(); }
+  }
+  class UserError extends Error {}
+  /* ตรวจ 1 แผ่น: อ่านรหัสการสอบ → เลือก/เตือนการสอบ → อ่านคำตอบ → บันทึก
+     ctx = { exam: การสอบที่เปิดอยู่ (หรือ null = สแกนรวม), exams: การสอบทั้งหมดของครู } */
+  async function scanMat(O, mat, ctx) {
+    const warped = warpAny(O, mat);
+    try {
+      const code = O.readCode(warped);
+      let target = ctx.exam;
+      if (code !== null) {
+        const owner = ctx.exams.find(e => O.codeOf(e.id) === code);
+        if (!owner) throw new UserError(`กระดาษนี้ (รหัส ${code}) ไม่ใช่ของการสอบใดในบัญชีคุณ`);
+        if (!target) target = owner;
+        else if (owner.id !== target.id) {
+          const v = await modal(`<h2>กระดาษผิดการสอบ</h2>
+            <p>แผ่นนี้เป็นของ <b>${esc(examLabel(owner))}</b></p><p class="muted">ไม่ใช่ ${esc(examLabel(target))} ที่เปิดอยู่</p>
+            <button class="btn" data-v="move">ตรวจใน ${esc(owner.subject || owner.name)} แทน</button>
+            <button class="btn secondary" data-v="">ข้ามแผ่นนี้</button>`);
+          if (v !== 'move') return { skipped: true, mismatch: true };
+          target = owner;
+        }
+      } else if (!target) throw new UserError('กระดาษรุ่นเก่าไม่มีรหัสการสอบ — เปิดการสอบนั้นแล้วกดสแกนจากในนั้น');
+      if (!hasKey(target)) throw new UserError(`"${examLabel(target)}" ยังไม่ได้ใส่เฉลย`);
+      const r = await saveRead(target, readWarped(O, warped, target));
+      return { ...r, exam: target, moved: ctx.exam && target.id !== ctx.exam.id };
+    } finally { warped.delete(); }
   }
   async function saveRead(exam, read) {
     let sid = read.studentId;
@@ -462,13 +558,16 @@
 
   // ------------------------------------------------------------------ สแกน
   async function viewScan(id) {
-    const exam = await db.getExam(id);
-    if (!hasKey(exam)) return go(`/exam/${id}/key`);
-    let count = (await db.listSubs(id)).length;
+    const exams = await db.listExams();
+    const exam = id ? exams.find(e => e.id === +id) || await db.getExam(id) : null;
+    if (exam && !hasKey(exam)) return go(`/exam/${id}/key`);
+    if (!id && !exams.length) return go('/new');
+    const back = exam ? `/exam/${exam.id}` : '/home';
+    let count = exam ? exam.scanned ?? (await db.listSubs(id)).length : 0;
     document.body.classList.add('camera');
     $app.innerHTML = `
-      <div class="topbar"><button class="icon-btn dark-btn" data-go="/exam/${id}" aria-label="ปิด">${I.close}</button>
-        <div class="col" style="gap:0;align-items:center;flex:1;min-width:0"><b class="small" style="font-size:15px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(exam.name)}</b><span class="small" style="color:#D1D5DB" id="count">สแกนแล้ว ${count} แผ่น</span></div>
+      <div class="topbar"><button class="icon-btn dark-btn" data-go="${back}" aria-label="ปิด">${I.close}</button>
+        <div class="col" style="gap:0;align-items:center;flex:1;min-width:0"><b class="small" style="font-size:15px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(exam ? examLabel(exam) : 'สแกนรวมทุกวิชา')}</b><span class="small" style="color:#D1D5DB" id="count">${exam ? `สแกนแล้ว ${count} แผ่น` : 'แอปแยกเข้าการสอบให้เองจากรหัสบนกระดาษ'}</span></div>
         <span class="spacer"></span></div>
       <div class="cam"><video playsinline muted autoplay></video><canvas class="overlay"></canvas>
         <div class="msg" id="msg">กำลังเปิดกล้อง…</div></div>
@@ -476,8 +575,14 @@
       <div class="shutter-row">
         <label class="side" style="cursor:pointer">${I.photo}<br>เลือกรูป<input type="file" id="file" accept="image/*" class="hidden" multiple></label>
         <button class="shutter" id="shot" aria-label="ถ่ายเอง"><span></span></button>
-        <button class="side-btn" data-go="/exam/${id}">เสร็จ</button>
+        <button class="side-btn" data-go="${back}">เสร็จ</button>
       </div>`;
+    const ctx = { exam, exams };
+    const bump = r => {
+      if (r.skipped || r.replaced) return;
+      if (!exam) { count++; $('#count').textContent = `สแกนแล้ว ${count} แผ่น (แยกตามรหัสบนกระดาษ)`; }
+      else if (!r.moved) { count++; $('#count').textContent = `สแกนแล้ว ${count} แผ่น`; }
+    };
     const video = $('video'), overlay = $('canvas.overlay'), msg = $('#msg');
     const setMsg = (t, good) => { msg.textContent = t; msg.classList.toggle('good', !!good); };
     let stream = null, timer = null, busy = false, stable = 0, armed = true, missing = 0, prev = null, alive = true;
@@ -487,8 +592,9 @@
     const O = await loadCV(); if (!alive) return;
     const cv = window.cv;
 
-    const showLast = (row, note) => {
+    const showLast = (row, note, ex) => {
       const cls = row.needs_review ? 'b-warn' : 'b-ok';
+      if (ex && (!exam || ex.id !== exam.id)) note = (note ? note + ' · ' : '') + (ex.subject || ex.name) + (ex.class_name ? ' ' + ex.class_name : '');
       $('#last').innerHTML = `<button class="last" data-go="/sub/${row.id}"><div class="badge ${cls}">${fmt(row.score)}</div>
         <div class="col" style="gap:0;flex:1"><b>รหัส ${esc(row.student_id)}${note ? ' · ' + note : ''}</b>
         <span class="small" style="color:${row.needs_review ? '#FCD34D' : '#D1D5DB'}">${fmt(row.score)}/${fmt(row.max_score)}${row.needs_review ? ' · มีข้อให้ครูดู' : ''}</span></div>
@@ -497,11 +603,10 @@
     async function handle(mat) {
       busy = true;
       try {
-        const read = processMat(O, mat, exam);
-        const r = await saveRead(exam, read);
-        if (!r.skipped && !r.replaced) count++;
-        $('#count').textContent = `สแกนแล้ว ${count} แผ่น`;
-        showLast(r.row, r.skipped ? 'เก็บผลเดิม' : r.replaced ? 'แทนที่แล้ว' : '');
+        const r = await scanMat(O, mat, ctx);
+        if (r.mismatch) { setMsg('ข้ามแผ่นนี้แล้ว ยกออกแล้ววางแผ่นถัดไป'); return true; }
+        bump(r);
+        showLast(r.row, r.skipped ? 'เก็บผลเดิม' : r.replaced ? 'แทนที่แล้ว' : r.moved ? 'ย้ายไปการสอบที่ถูก' : '', r.exam);
         if (navigator.vibrate) navigator.vibrate(60);
         setMsg('บันทึกแล้ว ✓ วางแผ่นถัดไป', true);
         return true;
@@ -520,11 +625,11 @@
       for (const f of ev.target.files) {
         setMsg('กำลังตรวจ ' + f.name);
         try {
-          const read = await readImageFile(O, f, exam);
-          const r = await saveRead(exam, read);
-          if (!r.skipped && !r.replaced) count++;
-          $('#count').textContent = `สแกนแล้ว ${count} แผ่น`; showLast(r.row);
-        } catch (e) { toast(`${f.name}: ${e.message}`, 4000); }
+          const mat = await fileToMat(f);
+          let r; try { r = await scanMat(O, mat, ctx); } finally { mat.delete(); }
+          if (r.mismatch) continue;
+          bump(r); showLast(r.row, r.skipped ? 'เก็บผลเดิม' : r.replaced ? 'แทนที่แล้ว' : r.moved ? 'ย้ายไปการสอบที่ถูก' : '', r.exam);
+        } catch (e) { toast(`${f.name}: ${e instanceof O.SheetNotFoundError ? 'หากระดาษไม่เจอ' : e.message}`, 4000); }
       }
       setMsg('ตรวจรูปที่เลือกเสร็จแล้ว', true); ev.target.value = '';
     };
@@ -663,7 +768,7 @@
     res.forEach(r => counts[Math.min(bins - 1, Math.floor((r.score / max) * bins))]++);
     const top = Math.max(...counts, 1);
     const hard = [...items].sort((a, b) => a.p - b.p).slice(0, 5);
-    $app.innerHTML = `${topbar('สรุปผล · ' + e.name, `/exam/${e.id}`)}
+    $app.innerHTML = `${topbar('สรุปผล · ' + examLabel(e), `/exam/${e.id}`)}
       <div class="stats">
         <div class="stat"><span class="muted small">เฉลี่ย</span><b>${fmt(S.mean)}</b></div>
         <div class="stat"><span class="muted small">สูงสุด</span><b style="color:var(--ok)">${fmt(S.max)}</b></div>
@@ -689,7 +794,7 @@
       const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
       a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
     };
-    const safe = e.name.replace(/[^\p{L}\p{N}_-]+/gu, '_');
+    const safe = examLabel(e).replace(/[^\p{L}\p{N}_-]+/gu, '_');
     $('#csv').onclick = () => dl(`${safe}_คะแนน.csv`, [
       ['รหัสนักเรียน', 'ชุด', 'คะแนน', 'เต็ม', 'ร้อยละ', 'หมายเหตุ', ...Array.from({ length: e.num_questions }, (_, q) => `ข้อ${q + 1}`)],
       ...subs.map(s => [s.student_id, s.exam_set, s.score, s.max_score, s.max_score ? Math.round((1000 * s.score) / s.max_score) / 10 : 0,
