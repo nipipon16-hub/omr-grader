@@ -30,7 +30,7 @@ for n, c, s in [(40, 4, 1), (60, 4, 4), (100, 5, 1), (15, 4, 2)]:
         name = f"data/photo_{n}_{c}_{s}_{i}.pgm"
         write_pgm(name, photo)
         cases.append({"file": name, "n": n, "c": c, "s": s, "sid": sid,
-                      "set": None if set_i is None else "ABCD"[set_i],
+                      "set": None if set_i is None else "ABCD"[set_i], "code": js["code"],
                       "answers": [a if isinstance(a, int) or a is None else -1 for a in ans]})
 json.dump(cases, open("data/cases.json", "w"))
 print("layout parity OK;", len(cases), "photos")

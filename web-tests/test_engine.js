@@ -9,7 +9,7 @@ const assert = require('assert');
     const L = O.SheetLayout.auto(k.n, k.c, k.s), img = P.read(cv, k.file);
     const t0 = Date.now();
     let r;
-    try { const w = O.warpSheet(img, L); r = O.readSheet(w, L); w.delete(); }
+    try { const w = O.warpSheet(img, O.SheetLayout.auto(1)); r = O.readSheet(w, L); r.code = O.readCode(w); w.delete(); }
     catch (e) { notFound++; errs.push(k.file + ': ' + e.message); img.delete(); continue; }
     t += Date.now() - t0; img.delete();
     k.answers.forEach((a, q) => {
@@ -19,6 +19,7 @@ const assert = require('assert');
       if (!ok) { wrong++; errs.push(`${k.file} q${q + 1}: want ${a} got ${got.status}/${got.choice} ${got.darkness}`); }
     });
     if (r.studentId !== k.sid) { wrong++; errs.push(`${k.file} id ${r.studentId} != ${k.sid}`); }
+    if (r.code !== k.code) { wrong++; errs.push(`${k.file} code ${r.code} != ${k.code}`); }
     if (k.set && r.examSet !== k.set) { wrong++; errs.push(`${k.file} set ${r.examSet} != ${k.set}`); }
   }
   console.log(`photos=${cases.length} not_found=${notFound} wrong=${wrong} avg=${(t / (cases.length - notFound)).toFixed(0)}ms`);
@@ -28,6 +29,8 @@ const assert = require('assert');
   const noise = new cv.Mat(900, 700, cv.CV_8UC1); for (let i = 0; i < noise.data.length; i++) noise.data[i] = (i * 2654435761 >>> 24);
   assert.throws(() => O.warpSheet(noise, O.SheetLayout.auto(40)), O.SheetNotFoundError); noise.delete();
 
+  for (const id of [0, 1, 777, 65535, 65536 + 5]) { const b = O.encodeCode(id); assert.equal(b.length, 22); }
+  assert.equal(O.codeOf(65536 + 5), 5);
   // classify
   assert.equal(O.classify([0.9, 0, 0, 0]).status, 'ok');
   assert.equal(O.classify([0, 0, 0, 0]).status, 'blank');

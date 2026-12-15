@@ -37,7 +37,10 @@ try:
         expect(pg.get_by_text("เริ่มจากสร้างการสอบ")).to_be_visible(); shot("home_empty")
         # สร้างการสอบ
         pg.get_by_role("button", name="สร้างการสอบใหม่").click()
-        pg.fill("#name", "คณิต ม.2/3 กลางภาค")
+        pg.fill("#name", "กลางภาค")
+        pg.get_by_role("button", name="ถัดไป: ใส่เฉลย").click()
+        expect(pg.locator("#err")).to_contain_text("ใส่ชื่อวิชาก่อน")
+        pg.fill("#subject", "คณิตศาสตร์"); pg.fill("#class_name", "ม.2/3")
         for _ in range(4): pg.get_by_role("button", name="ลด 5 ข้อ").click()
         pg.get_by_role("button", name="เพิ่ม 5 ข้อ").click(); pg.get_by_role("button", name="เพิ่ม 5 ข้อ").click()
         expect(pg.locator(".stepper b")).to_contain_text("30")
@@ -96,8 +99,41 @@ try:
         with pg.expect_download() as d: pg.get_by_role("button", name=re.compile("ส่งออกคะแนน")).click()
         csv = open(d.value.path(), encoding="utf-8-sig").read().splitlines()
         assert csv[0].startswith('"รหัสนักเรียน"') and len(csv) == 3, csv[:2]
-        # หน้าแรก
-        pg.goto(URL + "#/home"); expect(pg.get_by_text("คณิต ม.2/3 กลางภาค").first).to_be_visible(); shot("home")
+        # การสอบที่ 2 (คนละวิชา) → สแกนกระดาษคณิตในวิชาวิทย์ ต้องเตือน
+        pg.goto(URL + "#/new")
+        pg.fill("#subject", "วิทยาศาสตร์"); pg.fill("#class_name", "ม.2/1"); pg.fill("#name", "กลางภาค")
+        pg.get_by_role("button", name="ถัดไป: ใส่เฉลย").click()
+        pg.locator("details summary").click(); pg.fill("#paste", "งคขก" * 10)
+        pg.get_by_role("button", name="ใช้ข้อความนี้").click(); pg.get_by_role("button", name="บันทึกเฉลย").click()
+        expect(pg.get_by_text(re.compile(r"รหัสการสอบบนกระดาษ: \d+"))).to_be_visible()
+        pg.get_by_role("button", name="สแกนกระดาษคำตอบ").click()
+        expect(pg.locator("#msg")).not_to_contain_text("กำลังโหลด", timeout=60000)
+        expect(pg.get_by_text("กระดาษผิดการสอบ")).to_be_visible(timeout=60000)   # กล้องปลอมส่องกระดาษคณิตอยู่
+        expect(pg.get_by_text("คณิตศาสตร์ · ม.2/3 · กลางภาค").first).to_be_visible(); shot("wrong_exam")
+        pg.get_by_role("button", name="ข้ามแผ่นนี้").click()
+        expect(pg.locator("#count")).to_have_text("สแกนแล้ว 0 แผ่น")
+        pg.set_input_files("#file", "/tmp/photo2.jpg")
+        expect(pg.get_by_text("กระดาษผิดการสอบ")).to_be_visible(timeout=30000)
+        pg.get_by_role("button", name=re.compile("ตรวจใน คณิตศาสตร์")).click()
+        expect(pg.get_by_text("สแกนไปแล้ว")).to_be_visible(timeout=30000)        # ย้ายไปคณิต → เจอรหัสซ้ำ
+        pg.get_by_role("button", name="เก็บผลเดิม").click()
+        expect(pg.locator("#last")).to_contain_text("คณิตศาสตร์")
+        expect(pg.locator("#count")).to_have_text("สแกนแล้ว 0 แผ่น")
+        # สแกนรวมจากหน้าแรก: แอปแยกเข้าการสอบเอง
+        pg.goto(URL + "#/home"); pg.get_by_role("button", name=re.compile("สแกนรวมทุกวิชา")).click()
+        pg.set_input_files("#file", "/tmp/photo2.jpg")
+        expect(pg.get_by_text("สแกนไปแล้ว")).to_be_visible(timeout=60000)
+        pg.get_by_role("button", name="เก็บผลเดิม").click()
+        expect(pg.locator("#last")).to_contain_text("คณิตศาสตร์"); shot("scan_all")
+        # หน้าแรก: จัดกลุ่มตามวิชา + ตัวกรอง
+        pg.goto(URL + "#/home")
+        expect(pg.locator("#list h2")).to_have_count(2); shot("home")
+        pg.locator(".chip", has_text="วิทยาศาสตร์").click()
+        expect(pg.locator("#list h2")).to_have_count(1); expect(pg.locator("#list h2")).to_have_text("วิทยาศาสตร์")
+        # แก้ไขข้อมูลการสอบ
+        pg.goto(exam_url); pg.get_by_role("button", name="แก้ไขข้อมูลการสอบ").click()
+        pg.fill("#m-class", "ม.2/4"); pg.locator("#m-ok").click()
+        expect(pg.get_by_text("ม.2/4 · 40 ข้อ")).to_be_visible()
         # แยกข้อมูลครู: ออก → สมัครครูอีกคน → ต้องไม่เห็นการสอบ
         pg.goto(URL + "#/account"); shot("account"); pg.get_by_role("button", name="ออกจากระบบ").click()
         pg.get_by_role("link", name="สมัครสมาชิก").click()
@@ -111,7 +147,7 @@ try:
         pg.fill("input[name=email]", "somsri@test.th"); pg.fill("input[name=password]", "wrong-pass")
         pg.get_by_role("button", name="เข้าสู่ระบบ").click(); expect(pg.locator("#err")).to_contain_text("ไม่ถูกต้อง")
         pg.fill("input[name=password]", "password123"); pg.get_by_role("button", name="เข้าสู่ระบบ").click()
-        expect(pg.get_by_text("คณิต ม.2/3 กลางภาค").first).to_be_visible()
+        expect(pg.get_by_text("คณิตศาสตร์").first).to_be_visible()
         assert not errors, errors
         print("E2E PASSED;", len(shots), "screenshots")
         b.close()

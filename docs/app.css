@@ -151,3 +151,6 @@ body.camera main { color: #fff; }
   #print-area img { width: 210mm; height: 297mm; display: block; }
 }
 @media (min-width: 700px) { main { padding-top: 32px; } }
+.chips { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; }
+.chip { flex: none; height: 40px; padding: 0 16px; border-radius: 999px; border: 2px solid var(--line); background: var(--card); color: #374151; font-weight: 600; font-size: 15px; }
+.chip.on { background: var(--blue); border-color: var(--blue); color: #fff; }

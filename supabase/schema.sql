@@ -40,6 +40,9 @@ create table if not exists public.exams (
   created_at    timestamptz not null default now()
 );
 create index if not exists exams_teacher_idx on public.exams (teacher_id, created_at desc);
+-- วิชา / ห้อง (เพิ่มภายหลัง — รันซ้ำได้)
+alter table public.exams add column if not exists subject    text not null default '';
+alter table public.exams add column if not exists class_name text not null default '';
 
 -- ---------- ผลตรวจ ----------
 create table if not exists public.submissions (

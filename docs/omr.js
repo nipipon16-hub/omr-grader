@@ -88,10 +88,27 @@
     if (center) { x = Math.round(x - (s.length * 20 * scale) / 2); y = Math.round(y + (22 * scale) / 2); }
     cv.putText(img, s, new cv.Point(x, y), cv.FONT_HERSHEY_SIMPLEX, scale, new cv.Scalar(0), thick, cv.LINE_AA);
   }
-  function renderSheet(L, title = 'ANSWER SHEET') {
+  // ---- รหัสการสอบบนกระดาษ: 22 ช่อง = [1] + เลข 16 บิต + checksum 4 บิต + [1]
+  const CODE = { x0: 680, y: 300, step: 20, half: 7, n: 22 };
+  const codeCells = () => Array.from({ length: CODE.n }, (_, i) => [CODE.x0 + i * CODE.step, CODE.y]);
+  const checksum = v => ((v & 15) + ((v >> 4) & 15) + ((v >> 8) & 15) + ((v >> 12) & 15)) & 15;
+  function encodeCode(id) {
+    const v = id & 0xFFFF, ck = checksum(v), bits = [1];
+    for (let i = 15; i >= 0; i--) bits.push((v >> i) & 1);
+    for (let i = 3; i >= 0; i--) bits.push((ck >> i) & 1);
+    bits.push(1); return bits;
+  }
+  const codeOf = id => id & 0xFFFF;
+
+  function renderSheet(L, title = 'ANSWER SHEET', examId = null) {
     const BLACK = new cv.Scalar(0);
     const img = new cv.Mat(L.height, L.width, cv.CV_8UC1, new cv.Scalar(255));
     const r = L.bubbleRadius, s = L.markerSize;
+    if (examId !== null && examId !== undefined) {
+      const bits = encodeCode(examId), h = CODE.half;
+      text(img, 'EXAM CODE ' + codeOf(examId), CODE.x0 - h, CODE.y - 20, 0.45);
+      codeCells().forEach(([x, y], i) => cv.rectangle(img, new cv.Point(x - h, y - h), new cv.Point(x + h, y + h), BLACK, bits[i] ? -1 : 1));
+    }
     for (const [cx, cy] of L.markerCenters)
       cv.rectangle(img, new cv.Point(cx - s / 2, cy - s / 2), new cv.Point(cx + s / 2, cy + s / 2), BLACK, -1);
     const [bx, by, bw, bh] = L.orientationBar;
@@ -279,6 +296,24 @@
     return { studentId: digits, idOk, examSet, setOk, answers };
   }
 
+  /** อ่านรหัสการสอบจากภาพที่ warp แล้ว → เลข 0-65535 หรือ null (กระดาษรุ่นเก่า/อ่านไม่ได้) */
+  function readCode(warped) {
+    const bg = background(warped), W = warped.cols, g = warped.data, b = bg.data, k = 4;
+    const bits = codeCells().map(([x, y]) => {
+      let sum = 0, n = 0;
+      for (let dy = -k; dy <= k; dy++) for (let dx = -k; dx <= k; dx++) {
+        const i = (y + dy) * W + x + dx; sum += Math.min(255, (g[i] * 255) / Math.max(b[i], 1)); n++;
+      }
+      return 1 - sum / n / 255 > 0.5 ? 1 : 0;
+    });
+    bg.delete();
+    if (!bits[0] || !bits[CODE.n - 1]) return null;
+    let v = 0, ck = 0;
+    for (let i = 1; i <= 16; i++) v = (v << 1) | bits[i];
+    for (let i = 17; i <= 20; i++) ck = (ck << 1) | bits[i];
+    return ck === checksum(v) ? v : null;
+  }
+
   // ------------------------------------------------------------------ grader
   /* key = { sets: {A: [[0],[1,2],...]}, points: [..]|null, dropped: [1-based] } */
   function grade(read, key, overrides = {}) {
@@ -348,6 +383,6 @@
     return out;
   }
 
-  return { SheetLayout, renderSheet, findMarkers, warpSheet, readSheet, classify, grade, parseKey,
+  return { SheetLayout, renderSheet, findMarkers, warpSheet, readSheet, readCode, codeOf, encodeCode, classify, grade, parseKey,
     summarize, itemAnalysis, SheetNotFoundError, THAI };
 });
