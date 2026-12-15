@@ -1,0 +1,3 @@
+{ "name": "omr-web-tests", "private": true,
+  "scripts": { "render": "node render_cli.js", "test": "node test_engine.js" },
+  "dependencies": { "@techstark/opencv-js": "4.10.0-release.1" } }

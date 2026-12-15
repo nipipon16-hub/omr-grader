@@ -3,3 +3,7 @@ __pycache__/
 .pytest_cache/
 *.db
 .env
+web-tests/node_modules/
+web-tests/data/
+web-tests/node_modules
+web-tests/data
