@@ -1,0 +1,6 @@
+tests
+*.db
+*.jpg
+*.png
+.git
+__pycache__
