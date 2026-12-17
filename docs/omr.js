@@ -230,7 +230,7 @@
   }
 
   // ------------------------------------------------------------------ reader
-  const T = { filled: 0.40, faint: 0.15, margin: 0.25 };
+  const T = { filled: 0.40, faint: 0.08, margin: 0.25 };   // faint 0.08: จุดเล็ก/ฝนจางจะถูกส่งให้ครูดู ไม่ถูกนับเป็นว่างเงียบ ๆ
 
   function background(gray) {
     const small = new cv.Mat(), bg = new cv.Mat();

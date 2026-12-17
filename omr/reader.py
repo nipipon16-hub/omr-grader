@@ -26,7 +26,7 @@ class Status(str, Enum):
 @dataclass
 class Thresholds:
     filled: float = 0.40      # ความมืดขั้นต่ำที่ถือว่า "ฝน"
-    faint: float = 0.15       # ต่ำกว่านี้ถือว่า "ว่าง"
+    faint: float = 0.08       # ต่ำกว่านี้ถือว่า "ว่าง"
     margin: float = 0.25      # ส่วนต่างระหว่างตัวมืดสุดกับอันดับ 2 ที่ยอมรับได้
 
 
