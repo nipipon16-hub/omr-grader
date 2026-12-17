@@ -6,7 +6,9 @@
 
   // ---------------------------------------------------------------- Supabase
   function supabaseDB(url, key) {
-    const sb = window.supabase.createClient(url, key, { auth: { persistSession: true, autoRefreshToken: true } });
+    // PKCE: Google ส่งกลับมาเป็น ?code=... (ไม่ไปชนกับ #/หน้า ของแอป)
+    const sb = window.supabase.createClient(url, key, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'pkce' } });
+    const appUrl = () => location.origin + location.pathname;
     let profile = null;
     const must = ({ data, error }) => { if (error) throw new Error(thaiError(error.message)); return data; };
 
@@ -29,7 +31,11 @@
         await loadUser(); return { needsConfirm: false };
       },
       async signIn(email, password) { must(await sb.auth.signInWithPassword({ email, password })); return loadUser(); },
-      async resetPassword(email) { must(await sb.auth.resetPasswordForEmail(email, { redirectTo: location.href.split('#')[0] })); },
+      async resetPassword(email) { must(await sb.auth.resetPasswordForEmail(email, { redirectTo: appUrl() })); },
+      canGoogle: true,
+      async signInGoogle() {      // ไปหน้า Google แล้วกลับมาที่แอป
+        must(await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: appUrl(), queryParams: { prompt: 'select_account' } } }));
+      },
       async signOut() { await sb.auth.signOut(); profile = null; },
       async updateProfile(p) { must(await sb.from('profiles').update(p).eq('id', profile.id)); Object.assign(profile, p); },
       async deleteAccount() { must(await sb.rpc('delete_my_account')); await sb.auth.signOut(); profile = null; },
@@ -65,6 +71,7 @@
     if (/duplicate key/i.test(m)) return 'รหัสนักเรียนนี้มีอยู่แล้วในการสอบนี้';
     if (/Failed to fetch|NetworkError/i.test(m)) return 'เชื่อมต่ออินเทอร์เน็ตไม่ได้';
     if (/rate limit/i.test(m)) return 'ลองบ่อยเกินไป รอสักครู่แล้วลองใหม่';
+    if (/provider is not enabled|Unsupported provider/i.test(m)) return 'ยังไม่ได้เปิดการเข้าด้วย Google ใน Supabase';
     return m;
   }
 
@@ -108,6 +115,8 @@
         set('omr_demo_session', u.id); return this.init();
       },
       async resetPassword() { throw new Error('โหมดทดลองรีเซ็ตรหัสผ่านไม่ได้'); },
+      canGoogle: false,
+      async signInGoogle() { throw new Error('โหมดทดลองเข้าด้วย Google ไม่ได้'); },
       async signOut() { LS.removeItem('omr_demo_session'); profile = null; },
       async updateProfile(p) {
         const users = get('omr_demo_users', {}); Object.assign(users[profile.email], p); set('omr_demo_users', users);
