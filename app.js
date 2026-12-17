@@ -205,6 +205,18 @@
           <span class="muted small">${esc(u.school || 'ยังไม่ได้ใส่โรงเรียน')}</span><span class="muted small">${esc(u.email)}</span></div>
       </div>
       <div class="info">การสอบและคะแนนของคุณ ครูคนอื่นมองไม่เห็น ${db.mode === 'demo' ? '(โหมดทดลอง: เก็บในเครื่องนี้)' : ''}</div>
+      <div class="card">
+        <b>ตราโรงเรียน (พิมพ์บนกระดาษคำตอบ)</b>
+        <div class="row">
+          <div style="width:88px;height:88px;border-radius:16px;background:#F3F4F6;display:flex;align-items:center;justify-content:center;flex:none;overflow:hidden">
+            ${u.logo ? `<img src="${u.logo}" alt="ตราโรงเรียน" style="max-width:100%;max-height:100%">` : '<span class="muted small">ยังไม่มี</span>'}</div>
+          <div class="col grow">
+            <label class="btn secondary" style="cursor:pointer;min-height:48px">${u.logo ? 'เปลี่ยนรูป' : 'เลือกรูปตรา'}<input type="file" id="logo" accept="image/*" class="hidden"></label>
+            ${u.logo ? '<button class="link" id="logo-del" style="color:var(--bad);padding:0">ลบตรา</button>' : ''}
+          </div>
+        </div>
+        <p class="muted small">ชื่อโรงเรียนด้านล่างจะพิมพ์ข้างหัวกระดาษด้วย ใช้ไฟล์ PNG พื้นใส หรือ JPG ก็ได้</p>
+      </div>
       <form id="f" class="card">
         <label class="f">ชื่อที่ให้แสดง<input type="text" name="name" value="${esc(u.name)}"></label>
         <label class="f">โรงเรียน<input type="text" name="school" value="${esc(u.school)}"></label>
@@ -218,6 +230,19 @@
       await db.updateProfile({ name: ev.target.name.value.trim() || u.name, school: ev.target.school.value.trim() });
       toast('บันทึกแล้ว'); render();
     };
+    $('#logo').onchange = async ev => {
+      const f = ev.target.files[0]; if (!f) return;
+      try {
+        const im = await loadImg(URL.createObjectURL(f));
+        const k = Math.min(1, 320 / Math.max(im.width, im.height));
+        const c = document.createElement('canvas'); c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
+        c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); URL.revokeObjectURL(im.src);
+        let data = c.toDataURL('image/png');
+        if (data.length > 350000) data = c.toDataURL('image/jpeg', 0.85);
+        await db.updateProfile({ logo: data }); toast('บันทึกตราโรงเรียนแล้ว'); render();
+      } catch (err) { toast('ใช้รูปนี้ไม่ได้: ' + err.message); }
+    };
+    const ld = $('#logo-del'); if (ld) ld.onclick = async () => { await db.updateProfile({ logo: null }); toast('ลบตราแล้ว'); render(); };
     $('#out').onclick = async () => { await db.signOut(); go('/login'); };
     $('#del').onclick = async () => {
       if (await confirmBox('ลบบัญชีถาวร?', 'การสอบและคะแนนทั้งหมดจะถูกลบ กู้คืนไม่ได้', 'ลบบัญชี', true)) {
@@ -290,19 +315,22 @@
   // ------------------------------------------------------------------ สร้าง / แก้ไขการสอบ
   function examFields(st, subjects, classes) {
     return `
-      <label class="f">วิชา<input type="text" id="subject" list="dl-subj" value="${esc(st.subject || '')}" placeholder="เช่น คณิตศาสตร์" autocomplete="off"></label>
+      <div class="row" style="align-items:flex-end">
+        <label class="f grow">วิชา<input type="text" id="subject" list="dl-subj" value="${esc(st.subject || '')}" placeholder="เช่น คณิตศาสตร์" autocomplete="off"></label>
+        <label class="f" style="width:38%">รหัสวิชา<input type="text" id="subject_code" value="${esc(st.subject_code || '')}" placeholder="เช่น ค22101" autocomplete="off"></label>
+      </div>
       <datalist id="dl-subj">${subjects.map(s => `<option value="${esc(s)}">`).join('')}</datalist>
       <label class="f">ห้อง (ถ้ามี)<input type="text" id="class_name" list="dl-class" value="${esc(st.class_name || '')}" placeholder="เช่น ม.2/3" autocomplete="off"></label>
       <datalist id="dl-class">${classes.map(s => `<option value="${esc(s)}">`).join('')}</datalist>
       <label class="f">ชื่อการสอบ<input type="text" id="name" value="${esc(st.name || '')}" placeholder="เช่น กลางภาค 1/2569"></label>`;
   }
-  const readFields = st => ['subject', 'class_name', 'name'].forEach(k => { const el = $('#' + k); if (el) el.oninput = () => (st[k] = el.value); });
+  const readFields = st => ['subject', 'subject_code', 'class_name', 'name'].forEach(k => { const el = $('#' + k); if (el) el.oninput = () => (st[k] = el.value); });
 
   async function viewNewExam() {
     const all = await db.listExams();
     const subjects = [...new Set(all.map(e => e.subject).filter(Boolean))];
     const classes = [...new Set(all.map(e => e.class_name).filter(Boolean))];
-    const st = { n: 40, c: 4, s: 1, subject: homeFilter.subject || '', class_name: '', name: '' };
+    const st = { n: 40, c: 4, s: 1, subject: homeFilter.subject || '', subject_code: '', class_name: '', name: '' };
     const draw = () => {
       $app.innerHTML = `${topbar('สร้างการสอบใหม่', '/home', undefined, I.close)}
         ${examFields(st, subjects, classes)}
@@ -329,7 +357,7 @@
         if (!name) return fail('ตั้งชื่อการสอบก่อน');
         $('#ok').disabled = true;
         try {
-          const e = await db.createExam({ subject, class_name: st.class_name.trim(), name, num_questions: st.n,
+          const e = await db.createExam({ subject, subject_code: st.subject_code.trim(), class_name: st.class_name.trim(), name, num_questions: st.n,
             num_choices: st.c, num_sets: st.s, answer_key: {}, dropped: [] });
           go(`/exam/${e.id}/key`);
         } catch (err) { toast(err.message); $('#ok').disabled = false; }
@@ -342,16 +370,17 @@
     const all = await db.listExams();
     const subjects = [...new Set(all.map(x => x.subject).filter(Boolean))];
     const classes = [...new Set(all.map(x => x.class_name).filter(Boolean))];
-    const st = { subject: e.subject || '', class_name: e.class_name || '', name: e.name };
+    const st = { subject: e.subject || '', subject_code: e.subject_code || '', class_name: e.class_name || '', name: e.name };
     const v = await modal(`<h2>แก้ไขข้อมูลการสอบ</h2>
       <label class="f">วิชา<input type="text" id="m-subject" list="m-dl1" value="${esc(st.subject)}"></label>
       <datalist id="m-dl1">${subjects.map(s => `<option value="${esc(s)}">`).join('')}</datalist>
+      <label class="f">รหัสวิชา<input type="text" id="m-code" value="${esc(st.subject_code)}"></label>
       <label class="f">ห้อง<input type="text" id="m-class" list="m-dl2" value="${esc(st.class_name)}"></label>
       <datalist id="m-dl2">${classes.map(s => `<option value="${esc(s)}">`).join('')}</datalist>
       <label class="f">ชื่อการสอบ<input type="text" id="m-name" value="${esc(st.name)}"></label>
       <button class="btn" id="m-ok">บันทึก</button><button class="btn secondary" data-v="">ยกเลิก</button>`,
       (m, done) => (m.querySelector('#m-ok').onclick = () => done(JSON.stringify({
-        subject: m.querySelector('#m-subject').value.trim(), class_name: m.querySelector('#m-class').value.trim(),
+        subject: m.querySelector('#m-subject').value.trim(), subject_code: m.querySelector('#m-code').value.trim(), class_name: m.querySelector('#m-class').value.trim(),
         name: m.querySelector('#m-name').value.trim() }))));
     if (!v) return false;
     const p = JSON.parse(v);
@@ -368,7 +397,7 @@
       <div class="hero">
         <div class="row between" style="align-items:flex-start">
           <div class="col" style="gap:2px;min-width:0"><b style="font-size:20px">${esc(e.name)}</b>
-            <span class="small" style="opacity:.9">${esc(e.class_name ? e.class_name + ' · ' : '')}${e.num_questions} ข้อ · ${e.num_choices} ตัวเลือก${e.num_sets > 1 ? ` · ${e.num_sets} ชุด` : ''}</span></div>
+            <span class="small" style="opacity:.9">${esc(e.subject_code ? e.subject_code + ' · ' : '')}${esc(e.class_name ? e.class_name + ' · ' : '')}${e.num_questions} ข้อ · ${e.num_choices} ตัวเลือก${e.num_sets > 1 ? ` · ${e.num_sets} ชุด` : ''}</span></div>
           <span class="pill">ตรวจแล้ว ${subs.length}</span></div>
         ${hasKey(e) ? `<button class="btn" data-go="/exam/${e.id}/scan">${I.scan} สแกนกระดาษคำตอบ</button>`
           : `<button class="btn" data-go="/exam/${e.id}/key">ใส่เฉลยก่อนสแกน</button>`}
@@ -480,20 +509,100 @@
   }
 
   // ------------------------------------------------------------------ กระดาษคำตอบ
+  // ---- กระดาษคำตอบ: ฐาน OMR จาก OpenCV + หัวกระดาษภาษาไทย/ตราโรงเรียนวาดด้วย canvas
+  const FONT_TH = "'IBM Plex Sans Thai', 'Sarabun', 'Noto Sans Thai', sans-serif";
+  const loadImg = src => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
+  async function composeSheet(O, e, profile) {
+    const L = O.SheetLayout.auto(e.num_questions, e.num_choices, e.num_sets);
+    const mat = O.renderSheet(L, '', e.id, { plain: true });
+    const cvs = document.createElement('canvas'); window.cv.imshow(cvs, mat); mat.delete();
+    try { await Promise.all([document.fonts.load(`700 48px ${FONT_TH}`), document.fonts.load(`400 26px ${FONT_TH}`)]); } catch (err) { /* ใช้ฟอนต์สำรอง */ }
+    const g = cvs.getContext('2d'), r = L.bubbleRadius;
+    g.fillStyle = '#000'; g.strokeStyle = '#000'; g.textBaseline = 'alphabetic';
+    const t = (s, x, y, size, bold, align = 'left') => { g.font = `${bold ? 700 : 400} ${size}px ${FONT_TH}`; g.textAlign = align; g.fillText(s, x, y); };
+    const line = (x1, x2, y) => { g.lineWidth = 1.5; g.beginPath(); g.moveTo(x1, y); g.lineTo(x2, y); g.stroke(); };
+    const field = (label, value, x, xEnd, y, size = 26) => {
+      t(label, x, y, size, true);
+      g.font = `700 ${size}px ${FONT_TH}`; const lx = x + g.measureText(label).width + 10;
+      line(lx, xEnd, y + 6);
+      if (value) t(value, lx + 8, y - 2, size, false);
+    };
+    // แถวบน: ตรา + ชื่อกระดาษ + วิชา/รหัสวิชา
+    let tx = 120;
+    if (profile && profile.logo) {
+      try { const im = await loadImg(profile.logo); const s = 108 / Math.max(im.width, im.height);
+        g.drawImage(im, 112 + (108 - im.width * s) / 2, 96 + (108 - im.height * s) / 2, im.width * s, im.height * s); tx = 240; } catch (err) { /* ข้ามตรา */ }
+    }
+    t('กระดาษคำตอบ', tx, 150, 50, true);
+    if (profile && profile.school) {
+      g.font = `700 50px ${FONT_TH}`; const sx = tx + g.measureText('กระดาษคำตอบ').width + 24;
+      let size = 28; g.font = `400 ${size}px ${FONT_TH}`;
+      while (size > 16 && g.measureText(profile.school).width > 1140 - sx) { size -= 2; g.font = `400 ${size}px ${FONT_TH}`; }
+      t(profile.school, sx, 148, size, false);
+    }
+    field('วิชา', e.subject || '', tx, 820, 204, 27);
+    field('รหัสวิชา', e.subject_code || '', 840, 1140, 204, 27);
+    // ป้ายรหัสนักเรียน / ชุด / หัวคอลัมน์ ก ข ค ง
+    const idb = L.idBubbles;
+    if (idb.length) t('รหัสนักเรียน', idb[0][0][0] - r, L.idTop - 26, 24, true);
+    if (L.examSets.length) t('ชุด', L.setBubbles[0][0], L.idTop - 26, 24, true, 'center');
+    const qb = L.questionBubbles;
+    for (let col = 0; col < L.numColumns; col++) {
+      const first = col * L.questionsPerColumn; if (first >= L.numQuestions) break;
+      for (let c = 0; c < L.numChoices; c++) t(THAI[c], qb[first][c][0], qb[first][c][1] - 24, 24, true, 'center');
+    }
+    // ช่องเขียน: ชื่อ เลขที่ ชั้น + คำแนะนำ
+    const X0 = 640, X1 = 1140;
+    field('ชื่อ-สกุล', '', X0, X1, 395);
+    field('เลขที่', '', X0, 860, 465); field('ชั้น', '', 885, X1, 465);
+    g.lineWidth = 1.5; g.strokeRect(X0, 505, X1 - X0, 140);
+    t('คำแนะนำ', X0 + 16, 540, 22, true);
+    ['• ใช้ดินสอ 2B ฝนให้เต็มวงและเข้ม', '• ฝนรหัสนักเรียนให้ครบทุกหลัก', '• ถ้าจะแก้ ให้ลบให้สะอาด ห้ามขีดฆ่า'].forEach((s, i) => t(s, X0 + 16, 572 + i * 28, 21, false));
+    return cvs;
+  }
+
+  let sheetMode = (() => { try { return localStorage.getItem('omr_sheet_mode') || 'a5x2'; } catch (e) { return 'a5x2'; } })();
   async function viewSheet(id) {
     const e = await db.getExam(id);
-    $app.innerHTML = `${topbar('กระดาษคำตอบ', `/exam/${e.id}`)}${loading('กำลังโหลดตัวสร้างกระดาษ… (ครั้งแรกใช้เวลาสักครู่)')}`;
+    $app.innerHTML = `${topbar('กระดาษคำตอบ', `/exam/${e.id}`)}${loading('กำลังสร้างกระดาษคำตอบ… (ครั้งแรกใช้เวลาสักครู่)')}`;
     const O = await loadCV();
-    const L = O.SheetLayout.auto(e.num_questions, e.num_choices, e.num_sets);
-    const mat = O.renderSheet(L, 'ANSWER SHEET', e.id);
-    const cvs = document.createElement('canvas'); window.cv.imshow(cvs, mat); mat.delete();
-    const url = cvs.toDataURL('image/png');
-    $app.innerHTML = `${topbar('กระดาษคำตอบ', `/exam/${e.id}`)}
-      <p class="muted">${esc(examLabel(e))} · ${e.num_questions} ข้อ · รหัสการสอบ ${e.id & 0xFFFF} — พิมพ์ขนาด A4 เต็มหน้า ห้ามย่อ/ขยาย และให้เห็นสี่เหลี่ยมดำครบ 4 มุม</p>
-      <div id="print-area"><img class="sheet-preview" src="${url}" alt="ตัวอย่างกระดาษคำตอบ"></div>
-      <button class="btn" id="print">พิมพ์</button>
-      <a class="btn secondary" href="${url}" download="answer-sheet-${e.id}.png">${I.down} ดาวน์โหลดรูป (PNG)</a>`;
-    $('#print').onclick = () => window.print();
+    const sheet = await composeSheet(O, e, db.user());
+    const url = sheet.toDataURL('image/png');
+    // ภาพ A4 แนวนอน 300dpi ที่มี 2 ชุด (ไว้ดาวน์โหลด/ส่งร้านพิมพ์)
+    const two = document.createElement('canvas'); two.width = 3508; two.height = 2480;
+    const g2 = two.getContext('2d'); g2.fillStyle = '#fff'; g2.fillRect(0, 0, two.width, two.height);
+    const w = Math.round(1240 * 2480 / 1754);
+    g2.drawImage(sheet, 0, 0, w, 2480); g2.drawImage(sheet, two.width - w, 0, w, 2480);
+    g2.setLineDash([24, 18]); g2.strokeStyle = '#9CA3AF'; g2.lineWidth = 3;
+    g2.beginPath(); g2.moveTo(two.width / 2, 0); g2.lineTo(two.width / 2, two.height); g2.stroke();
+    const url2 = two.toDataURL('image/png');
+    const draw = () => {
+      const a5 = sheetMode === 'a5x2';
+      $app.innerHTML = `${topbar('กระดาษคำตอบ', `/exam/${e.id}`)}
+        <p class="muted small">${esc(examLabel(e))} · ${e.num_questions} ข้อ · รหัสการสอบ ${e.id & 0xFFFF}</p>
+        <div class="seg" id="mode"><button data-v="a5x2" class="${a5 ? 'on' : ''}">A4 ได้ 2 ชุด (ตัดครึ่ง)</button><button data-v="a4" class="${a5 ? '' : 'on'}">A4 ชุดเดียว</button></div>
+        <div id="print-area" class="${a5 ? 'two-up' : 'one-up'}">${a5
+          ? `<img src="${url}" alt="กระดาษคำตอบชุดที่ 1"><img src="${url}" alt="กระดาษคำตอบชุดที่ 2">`
+          : `<img src="${url}" alt="กระดาษคำตอบ">`}</div>
+        <div class="info">${a5
+          ? 'ตั้งเครื่องพิมพ์: กระดาษ <b>A4 แนวนอน</b> · ขนาด <b>100% / Actual size</b> (ห้ามเลือก Fit to page) · พิมพ์แล้วตัดตามเส้นประตรงกลาง <b>ต้องตัดแยกก่อนสแกน</b>'
+          : 'ตั้งเครื่องพิมพ์: กระดาษ <b>A4 แนวตั้ง</b> · ขนาด <b>100% / Actual size</b>'}
+          <br>ตราโรงเรียนและชื่อโรงเรียนตั้งได้ที่หน้า <a href="#/account">บัญชีของฉัน</a></div>
+        <button class="btn" id="print">พิมพ์</button>
+        <a class="btn secondary" href="${a5 ? url2 : url}" download="answer-sheet-${e.id}${a5 ? '-2up' : ''}.png">${I.down} ดาวน์โหลดรูปสำหรับพิมพ์ (PNG)</a>`;
+      $('#mode').onclick = ev => {
+        const b = ev.target.closest('[data-v]'); if (!b) return;
+        sheetMode = b.dataset.v; try { localStorage.setItem('omr_sheet_mode', sheetMode); } catch (err) { /* ignore */ }
+        draw();
+      };
+      $('#print').onclick = () => {
+        let st = document.getElementById('page-style');
+        if (!st) { st = document.createElement('style'); st.id = 'page-style'; document.head.appendChild(st); }
+        st.textContent = `@page { size: A4 ${a5 ? 'landscape' : 'portrait'}; margin: 0; }`;
+        window.print();
+      };
+    };
+    draw();
   }
 
   // ------------------------------------------------------------------ อ่านภาพ
