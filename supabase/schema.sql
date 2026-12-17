@@ -205,3 +205,22 @@ grant execute on function public.admin_teacher_stats() to authenticated;
 
 -- ===== v4: ห้องที่นักเรียนฝนบนกระดาษ (ชั้น ม.1-6 + ห้อง 1-99) =====
 alter table public.submissions add column if not exists room text not null default '';
+
+-- ===== v5: ทะเบียนนักเรียนของโรงเรียน (แอดมินเพิ่ม/แก้ · ครูทุกคนที่ใช้งานอยู่ดูได้) =====
+create table if not exists public.students (
+  student_id text primary key check (student_id ~ '^[0-9]{1,20}$'),
+  name       text not null default '' check (length(name) <= 200),
+  class_name text not null default '' check (length(class_name) <= 40),
+  number     int check (number between 0 and 999),
+  updated_at timestamptz not null default now()
+);
+create index if not exists students_class_idx on public.students (class_name, number);
+alter table public.students enable row level security;
+drop policy if exists "students read" on public.students;
+create policy "students read" on public.students for select using (public.is_active());
+drop policy if exists "students admin insert" on public.students;
+create policy "students admin insert" on public.students for insert with check (public.is_admin());
+drop policy if exists "students admin update" on public.students;
+create policy "students admin update" on public.students for update using (public.is_admin()) with check (public.is_admin());
+drop policy if exists "students admin delete" on public.students;
+create policy "students admin delete" on public.students for delete using (public.is_admin());

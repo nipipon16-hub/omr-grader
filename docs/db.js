@@ -8,6 +8,7 @@
     'answer_key', 'points', 'dropped', 'sheet_code', 'created_at'];
   const SUB_FIELDS = ['student_id', 'room', 'exam_set', 'score', 'max_score', 'chosen', 'correct', 'read', 'overrides', 'flags',
     'needs_review', 'created_at', 'updated_at'];
+  const STU_FIELDS = ['student_id', 'name', 'class_name', 'number'];
   const pick = (o, keys) => Object.fromEntries(keys.filter(k => o[k] !== undefined).map(k => [k, o[k]]));
   const oldTrash = e => e.deleted_at && Date.now() - new Date(e.deleted_at).getTime() > TRASH_DAYS * 864e5;
   const matches = (e, f) => (f.class_name === undefined || (e.class_name || '') === f.class_name)
@@ -141,6 +142,22 @@
       },
       async setTeacher(id, patch) { must(await sb.from('profiles').update(pick(patch, ['role', 'active'])).eq('id', id)); },
       async saveSchool(p) { must(await sb.from('school_settings').update({ ...p, updated_at: nowISO() }).eq('id', 1)); Object.assign(school, p); },
+
+      // ทะเบียนนักเรียน
+      async listStudents() {
+        const out = [];
+        for (let from = 0; ; from += 1000) {
+          const rows = must(await sb.from('students').select('student_id, name, class_name, number').order('student_id').range(from, from + 999));
+          out.push(...rows); if (rows.length < 1000) break;
+        }
+        return out;
+      },
+      async saveStudents(rows) {
+        const clean = rows.map(r => ({ ...pick(r, STU_FIELDS), updated_at: nowISO() }));
+        for (let i = 0; i < clean.length; i += 500) must(await sb.from('students').upsert(clean.slice(i, i + 500), { onConflict: 'student_id' }));
+        return clean.length;
+      },
+      async deleteStudents(ids) { for (let i = 0; i < ids.length; i += 200) must(await sb.from('students').delete().in('student_id', ids.slice(i, i + 200))); },
     };
   }
 
@@ -286,6 +303,13 @@
         if (id === profile.id) Object.assign(profile, patch);
       },
       async saveSchool(p) { needAdmin(); set('omr_demo_school', { ...school(), ...p }); },
+      async listStudents() { await tick(); return Object.values(get('omr_demo_students', {})); },
+      async saveStudents(rows) {
+        needAdmin(); const all = get('omr_demo_students', {});
+        rows.forEach(r => { if (!/^\d{1,20}$/.test(r.student_id)) throw new Error('รหัสนักเรียนต้องเป็นตัวเลข'); all[r.student_id] = pick(r, STU_FIELDS); });
+        set('omr_demo_students', all); return rows.length;
+      },
+      async deleteStudents(ids) { needAdmin(); const all = get('omr_demo_students', {}); ids.forEach(i => delete all[i]); set('omr_demo_students', all); },
     };
   }
 

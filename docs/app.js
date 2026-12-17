@@ -85,14 +85,30 @@
     return m ? `${m[1] === 'ป' ? 'ป' : 'ม'}.${+m[2]}/${+m[3]}` : t;
   }
   /* ห้องของนักเรียน: ที่ฝนบนกระดาษ (หรือครูแก้) ก่อน ถ้าไม่มีใช้ห้องของการสอบ */
-  const roomOf = (s, e) => normRoom(s.room || (e && e.class_name) || '');
+  /* ทะเบียนนักเรียน (แอดมินเพิ่ม): โหลดครั้งเดียวต่อนาที ใช้หาชื่อ/เลขที่/ห้องจากรหัส */
+  let ROSTER = new Map(), rosterAt = 0;
+  const sidKey = id => String(id ?? '').replace(/-.*$/, '').replace(/^0+(?=\d)/, '');
+  async function loadRoster(force) {
+    if (!db.user() || !db.listStudents) return;
+    if (!force && Date.now() - rosterAt < 60000) return;
+    try { ROSTER = new Map((await db.listStudents()).map(x => [sidKey(x.student_id), x])); rosterAt = Date.now(); }
+    catch (err) { console.warn('roster', err); }
+  }
+  const stu = id => ROSTER.get(sidKey(id));
+  const nameOf = id => (stu(id) || {}).name || '';
+  const numOf = id => { const x = stu(id); return x && x.number != null ? x.number : null; };
+  /* ห้อง: ที่ฝนบนกระดาษ (หรือครูแก้) → ทะเบียนนักเรียน → ห้องของการสอบ */
+  const roomOf = (s, e) => normRoom(s.room || (stu(s.student_id) || {}).class_name || (e && e.class_name) || '');
+  const bySeat = (a, b) => (numOf(a) ?? 1e4) - (numOf(b) ?? 1e4) || String(a).localeCompare(String(b), 'th', { numeric: true });
   function gradeFields(exam, read, overrides, studentId) {
     const r = { ...read, studentId, idOk: read.idOk || !String(studentId).includes('?') };
     const g = G.grade(r, keyOf(exam), overrides || {});
     const flags = [...(g.flags || [])];
     const room = read.room && read.roomOk !== false ? read.room : '';
     if (read.room && read.roomOk === false) flags.push(`ฝนชั้น/ห้องไม่ครบหรือไม่ชัด (${read.room})`);
-    else if (room && exam.class_name && /\d+\/\d+$/.test(normRoom(exam.class_name)) && normRoom(exam.class_name) !== room)
+    else if (room && stu(studentId) && stu(studentId).class_name && normRoom(stu(studentId).class_name) !== room)
+      flags.push(`ฝนห้อง ${room} แต่ทะเบียนเป็น ${normRoom(stu(studentId).class_name)}`);
+    else if (room && !stu(studentId) && exam.class_name && /\d+\/\d+$/.test(normRoom(exam.class_name)) && normRoom(exam.class_name) !== room)
       flags.push(`ฝนห้อง ${room} ไม่ตรงกับห้องของการสอบ (${exam.class_name})`);
     return { student_id: studentId, exam_set: g.examSet, score: g.score, max_score: g.maxScore, chosen: g.chosen,
       correct: g.correct, flags, needs_review: g.needsReview, room };
@@ -107,7 +123,7 @@
     [/^\/exam\/(\d+)$/, viewExam], [/^\/exam\/(\d+)\/key$/, viewKey], [/^\/exam\/(\d+)\/sheet$/, viewSheet],
     [/^\/exam\/(\d+)\/scan$/, viewScan], [/^\/scan$/, viewScan], [/^\/exam\/(\d+)\/summary$/, viewSummary],
     [/^\/sub\/(\d+)$/, viewSub], [/^\/sub\/(\d+)\/review$/, viewReview],
-    [/^\/classes$/, viewClasses], [/^\/class\/(.+)$/, viewClass], [/^\/data$/, viewData], [/^\/admin$/, viewAdmin],
+    [/^\/classes$/, viewClasses], [/^\/class\/(.+)$/, viewClass], [/^\/data$/, viewData], [/^\/admin$/, viewAdmin], [/^\/students$/, viewStudents],
   ];
   async function render() {
     if (teardown) { try { teardown(); } catch (e) { /* ignore */ } teardown = null; }
@@ -119,7 +135,7 @@
     if (auth && !db.user()) return go('/login');
     if (!auth && db.user()) return go('/home');
     $app.innerHTML = loading(); window.scrollTo(0, 0);
-    try { await fn(...m.slice(1)); }
+    try { if (auth) await loadRoster(); await fn(...m.slice(1)); }
     catch (e) {
       console.error(e);
       $app.innerHTML = `${topbar('เกิดข้อผิดพลาด', '/home')}<div class="err">${esc(e.message)}</div>
@@ -421,12 +437,22 @@
   }
 
   // ------------------------------------------------------------------ รายละเอียดการสอบ
+  /* นักเรียนในทะเบียนของห้องนี้ที่ยังไม่มีผลตรวจ */
+  function missingLine(room, list) {
+    if (!room) return '';
+    const have = new Set(list.map(s => sidKey(s.student_id)));
+    const miss = [...ROSTER.values()].filter(x => normRoom(x.class_name) === room && !have.has(sidKey(x.student_id)))
+      .sort((a, b) => bySeat(a.student_id, b.student_id));
+    if (!miss.length) return '';
+    return `<details class="missing"><summary class="small">ยังไม่ได้สแกน ${miss.length} คน (ตามทะเบียน ${esc(room)})</summary>
+      <p class="small muted">${miss.map(x => esc((x.number != null ? x.number + '. ' : '') + (x.name || x.student_id))).join(' · ')}</p></details>`;
+  }
   /* จัดกลุ่มผลตรวจตามห้อง → [[ห้อง, [subs]], ...] เรียงตามชื่อห้อง */
   function byRoom(subs, e) {
     const m = new Map();
     subs.forEach(s => { const k = roomOf(s, e); if (!m.has(k)) m.set(k, []); m.get(k).push(s); });
     return [...m.entries()].sort((a, b) => (a[0] || '\uffff').localeCompare(b[0] || '\uffff', 'th', { numeric: true }))
-      .map(([k, l]) => [k, l.sort((a, b) => String(a.student_id).localeCompare(String(b.student_id), 'th', { numeric: true }))]);
+      .map(([k, l]) => [k, l.sort((a, b) => bySeat(a.student_id, b.student_id))]);
   }
   async function viewExam(id) {
     document.body.classList.add('wide');
@@ -455,8 +481,8 @@
         <div class="list">${list.map(s => `
         <button class="item" data-go="/sub/${s.id}">
           <div class="badge ${s.needs_review ? 'b-warn' : 'b-ok'}">${s.needs_review ? '?' : fmt(s.score)}</div>
-          <div class="t"><b>${esc(s.student_id)}</b><span>${fmt(s.score)}/${fmt(s.max_score)} · ชุด ${esc(s.exam_set)}${all.length > 1 || !s.room ? '' : ' · ' + esc(s.room)}${s.needs_review ? ' · รอตรวจ' : ''}${(s.flags || []).some(f => f.includes('ห้อง')) ? ' · <span class="warn-txt">ตรวจห้อง</span>' : ''}</span></div>${I.chev}
-        </button>`).join('')}</div>`).join('') : '<p class="muted">ยังไม่ได้สแกน</p>'}
+          <div class="t"><b>${numOf(s.student_id) != null ? numOf(s.student_id) + '. ' : ''}${esc(nameOf(s.student_id) || s.student_id)}</b><span>${nameOf(s.student_id) ? 'รหัส ' + esc(s.student_id) + ' · ' : ''}${fmt(s.score)}/${fmt(s.max_score)} · ชุด ${esc(s.exam_set)}${all.length > 1 || !s.room ? '' : ' · ' + esc(s.room)}${s.needs_review ? ' · รอตรวจ' : ''}${(s.flags || []).some(f => f.includes('ห้อง')) ? ' · <span class="warn-txt">ตรวจห้อง</span>' : ''}</span></div>${I.chev}
+        </button>`).join('')}</div>${missingLine(room, list)}`).join('') : '<p class="muted">ยังไม่ได้สแกน</p>'}
       <div class="grow"></div>
       <button class="link" id="del" style="color:var(--bad)">ย้ายการสอบนี้ไปถังขยะ</button>`;
     $('#edit').onclick = async () => { if (await editExamInfo(e)) render(); };
@@ -811,7 +837,7 @@
       const cls = row.needs_review ? 'b-warn' : 'b-ok';
       if (ex && (!exam || ex.id !== exam.id)) note = (note ? note + ' · ' : '') + (ex.subject || ex.name) + (ex.class_name ? ' ' + ex.class_name : '');
       $('#last').innerHTML = `<button class="last" data-go="/sub/${row.id}"><div class="badge ${cls}">${fmt(row.score)}</div>
-        <div class="col" style="gap:0;flex:1"><b>รหัส ${esc(row.student_id)}${row.room ? ' · ' + esc(row.room) : ''}${note ? ' · ' + note : ''}</b>
+        <div class="col" style="gap:0;flex:1"><b>${nameOf(row.student_id) ? esc(nameOf(row.student_id)) + ' · ' : ''}รหัส ${esc(row.student_id)}${row.room ? ' · ' + esc(row.room) : ''}${note ? ' · ' + note : ''}</b>
         <span class="small" style="color:${row.needs_review ? '#FCD34D' : '#D1D5DB'}">${fmt(row.score)}/${fmt(row.max_score)}${row.needs_review ? ' · มีข้อให้ครูดู' : ''}</span></div>
         <b class="small">ดู ›</b></button>`;
     };
@@ -905,6 +931,7 @@
     const ov = s.overrides || {};
     $app.innerHTML = `${topbar('ผลตรวจ', `/exam/${e.id}`)}
       <div class="card score">
+        ${nameOf(s.student_id) ? `<b style="font-size:18px">${numOf(s.student_id) != null ? 'เลขที่ ' + numOf(s.student_id) + ' · ' : ''}${esc(nameOf(s.student_id))}</b>` : ''}
         <span class="muted">รหัส ${esc(s.student_id)} · ชุด ${esc(s.exam_set)} · ห้อง ${esc(roomOf(s, e) || 'ไม่ระบุ')}${!s.room && roomOf(s, e) ? ' (ตามการสอบ)' : ''}</span>
         <div class="row" style="gap:6px;align-items:baseline"><span class="big" style="color:${s.needs_review ? 'var(--warn)' : 'var(--ok)'}">${fmt(s.score)}</span>
           <span style="font-size:28px;font-weight:600;color:var(--muted)">/${fmt(s.max_score)}</span></div>
@@ -1031,8 +1058,8 @@
     };
     const safe = examLabel(e).replace(/[^\p{L}\p{N}_-]+/gu, '_');
     $('#csv').onclick = () => dl(`${safe}_คะแนน.csv`, [
-      ['รหัสนักเรียน', 'ห้อง', 'ชุด', 'คะแนน', 'เต็ม', 'ร้อยละ', 'หมายเหตุ', ...Array.from({ length: e.num_questions }, (_, q) => `ข้อ${q + 1}`)],
-      ...byRoom(subs, e).flatMap(([, l]) => l).map(s => [s.student_id, roomOf(s, e), s.exam_set, s.score, s.max_score, s.max_score ? Math.round((1000 * s.score) / s.max_score) / 10 : 0,
+      ['รหัสนักเรียน', 'ห้อง', 'เลขที่', 'ชื่อ-สกุล', 'ชุด', 'คะแนน', 'เต็ม', 'ร้อยละ', 'หมายเหตุ', ...Array.from({ length: e.num_questions }, (_, q) => `ข้อ${q + 1}`)],
+      ...byRoom(subs, e).flatMap(([, l]) => l).map(s => [s.student_id, roomOf(s, e), numOf(s.student_id) ?? '', nameOf(s.student_id), s.exam_set, s.score, s.max_score, s.max_score ? Math.round((1000 * s.score) / s.max_score) / 10 : 0,
         (s.flags || []).join('; '), ...s.chosen.map((c, q) => label(c) + (s.correct[q] ? '' : ' ✗'))])]);
     $('#xlsx').onclick = async () => {
       const b = $('#xlsx'); b.disabled = true;
@@ -1072,10 +1099,10 @@
     const R = byRoom(subs, e); subs = R.flatMap(([, l]) => l);
     const pct = (a, b) => (b ? Math.round((1000 * a) / b) / 10 : 0);
     return [
-      { name: 'คะแนน', rows: [['รหัสนักเรียน', 'ห้อง', 'ชุด', 'คะแนน', 'เต็ม', 'ร้อยละ', 'ต้องตรวจ'],
-        ...subs.map(s => [s.student_id, roomOf(s, e), s.exam_set, +s.score, +s.max_score, s.max_score ? Math.round((1000 * s.score) / s.max_score) / 10 : 0, (s.flags || []).join('; ')])] },
-      { name: 'คำตอบรายข้อ', rows: [['รหัสนักเรียน', ...Array.from({ length: e.num_questions }, (_, q) => `ข้อ ${q + 1}`)],
-        ...subs.map(s => [s.student_id, ...s.chosen.map((c, q) => label(c) + (s.correct[q] ? '' : ' ✗'))])] },
+      { name: 'คะแนน', rows: [['รหัสนักเรียน', 'ห้อง', 'เลขที่', 'ชื่อ-สกุล', 'ชุด', 'คะแนน', 'เต็ม', 'ร้อยละ', 'ต้องตรวจ'],
+        ...subs.map(s => [s.student_id, roomOf(s, e), numOf(s.student_id) ?? '', nameOf(s.student_id), s.exam_set, +s.score, +s.max_score, s.max_score ? Math.round((1000 * s.score) / s.max_score) / 10 : 0, (s.flags || []).join('; ')])] },
+      { name: 'คำตอบรายข้อ', rows: [['รหัสนักเรียน', 'ชื่อ-สกุล', ...Array.from({ length: e.num_questions }, (_, q) => `ข้อ ${q + 1}`)],
+        ...subs.map(s => [s.student_id, nameOf(s.student_id), ...s.chosen.map((c, q) => label(c) + (s.correct[q] ? '' : ' ✗'))])] },
       { name: 'วิเคราะห์ข้อสอบ', rows: [['ข้อ', 'ความยาก p', 'อำนาจจำแนก r', ...Array.from({ length: e.num_choices }, (_, c) => 'เลือก ' + THAI[c]), 'ว่าง', 'ผลวิเคราะห์'],
         ...items.map(it => [it.question, it.p, it.r, ...it.counts, it.blank, it.quality])] },
       { name: 'สรุป', freeze: false, rows: [['รายการ', 'ค่า'], ['วิชา', e.subject || ''], ['รหัสวิชา', e.subject_code || ''], ['ห้อง', e.class_name || ''],
@@ -1127,12 +1154,14 @@
     if (!g) return go('/classes');
     const exams = g.exams.sort((a, b) => (a.subject || '').localeCompare(b.subject || '', 'th') || a.created_at.localeCompare(b.created_at));
     const subs = g.subs;
-    const ids = [...new Set(subs.map(s => s.student_id))].sort((a, b) => String(a).localeCompare(String(b), 'th', { numeric: true }));
-    const cell = {}; subs.forEach(s => { cell[s.student_id + '|' + s.exam_id] = s; });
+    const inRoster = c ? [...ROSTER.values()].filter(x => normRoom(x.class_name) === c).map(x => x.student_id) : [];
+    const known = new Set(subs.map(s => sidKey(s.student_id)));
+    const ids = [...new Set([...subs.map(s => s.student_id), ...inRoster.filter(i => !known.has(sidKey(i)))])].sort(bySeat);
+    const cell = {}; subs.forEach(s => { cell[sidKey(s.student_id) + '|' + s.exam_id] = s; });
     const maxOf = e => { const s = subs.find(x => x.exam_id === e.id); return s ? +s.max_score : e.num_questions; };
     const maxTotal = exams.reduce((a, e) => a + maxOf(e), 0);
     const rows = ids.map(sid => {
-      const sc = exams.map(e => cell[sid + '|' + e.id]);
+      const sc = exams.map(e => cell[sidKey(sid) + '|' + e.id]);
       const total = sc.reduce((a, s) => a + (s ? +s.score : 0), 0);
       return { sid, sc, total, pct: maxTotal ? Math.round((1000 * total) / maxTotal) / 10 : 0, missing: sc.filter(s => !s).length };
     });
@@ -1147,10 +1176,10 @@
         <div class="stat"><span class="muted small">เฉลี่ยรวม</span><b>${rows.length ? fmt(rows.reduce((a, r) => a + r.pct, 0) / rows.length) + '%' : '–'}</b></div>
       </div>
       <div class="table-wrap"><table class="t gradebook">
-        <thead><tr><th>รหัสนักเรียน</th>${exams.map(e => `<th><a href="#/exam/${e.id}">${head(e)}</a></th>`).join('')}<th>รวม<br><span class="muted small">เต็ม ${fmt(maxTotal)}</span></th><th>%</th></tr></thead>
-        <tbody>${rows.map(r => `<tr><td><b>${esc(r.sid)}</b></td>${r.sc.map(s => s
+        <thead><tr><th>เลขที่</th><th>รหัส</th><th>ชื่อ-สกุล</th>${exams.map(e => `<th><a href="#/exam/${e.id}">${head(e)}</a></th>`).join('')}<th>รวม<br><span class="muted small">เต็ม ${fmt(maxTotal)}</span></th><th>%</th></tr></thead>
+        <tbody>${rows.map(r => `<tr><td>${numOf(r.sid) ?? ''}</td><td>${esc(r.sid)}</td><td class="nm"><b>${esc(nameOf(r.sid))}</b></td>${r.sc.map(s => s
           ? `<td><a href="#/sub/${s.id}" class="${s.needs_review ? 'warn-txt' : ''}">${fmt(s.score)}</a></td>` : '<td class="muted">–</td>').join('')}
-          <td><b>${fmt(r.total)}</b></td><td>${fmt(r.pct)}</td></tr>`).join('') || `<tr><td colspan="${exams.length + 3}" class="muted">ยังไม่มีผลตรวจ</td></tr>`}</tbody>
+          <td><b>${fmt(r.total)}</b></td><td>${fmt(r.pct)}</td></tr>`).join('') || `<tr><td colspan="${exams.length + 5}" class="muted">ยังไม่มีผลตรวจ</td></tr>`}</tbody>
       </table></div>
       <p class="muted small">– = ยังไม่ได้สแกน · ตัวเลขสีส้ม = มีข้อรอครูตรวจ · แตะคะแนนเพื่อดูกระดาษคำตอบ</p>
       <div class="row wrap">
@@ -1161,9 +1190,9 @@
       const b = $('#xlsx'); b.disabled = true;
       try {
         await downloadXlsx(`สมุดคะแนน_${safeName(title)}.xlsx`, [
-          { name: 'สมุดคะแนน', rows: [['รหัสนักเรียน', ...exams.map(e => [e.subject, e.name].filter(Boolean).join(' - ')), 'รวม', 'ร้อยละ'],
-            ...rows.map(r => [r.sid, ...r.sc.map(s => (s ? +s.score : '')), r.total, r.pct]),
-            ['คะแนนเต็ม', ...exams.map(maxOf), maxTotal, 100]] },
+          { name: 'สมุดคะแนน', rows: [['เลขที่', 'รหัสนักเรียน', 'ชื่อ-สกุล', ...exams.map(e => [e.subject, e.name].filter(Boolean).join(' - ')), 'รวม', 'ร้อยละ'],
+            ...rows.map(r => [numOf(r.sid) ?? '', r.sid, nameOf(r.sid), ...r.sc.map(s => (s ? +s.score : '')), r.total, r.pct]),
+            ['', 'คะแนนเต็ม', '', ...exams.map(maxOf), maxTotal, 100]] },
           ...exams.map(e => ({ ...examSheets(e, subs.filter(s => s.exam_id === e.id))[0], name: safeName(e.subject || e.name).slice(0, 28) + '-' + (e.sheet_code ?? e.id) })),
         ]);
         toast('ดาวน์โหลดไฟล์ Excel แล้ว');
@@ -1255,6 +1284,188 @@
   }
 
   // ------------------------------------------------------------------ แอดมิน
+  // ------------------------------------------------------------------ ทะเบียนนักเรียน (แอดมินแก้ได้ · ครูดูได้)
+  let stuClass = null, importRows = null, importSrc = null;
+  async function viewStudents() {
+    document.body.classList.add('wide');
+    const admin = db.user().role === 'admin';
+    await loadRoster(true);
+    if (importRows) return viewImportPreview();
+    const all = [...ROSTER.values()];
+    const classes = [...new Set(all.map(x => normRoom(x.class_name)))].sort((a, b) => (a || '\uffff').localeCompare(b || '\uffff', 'th', { numeric: true }));
+    if (stuClass === null || !classes.includes(stuClass)) stuClass = classes[0] ?? '';
+    const list = all.filter(x => normRoom(x.class_name) === stuClass).sort((a, b) => bySeat(a.student_id, b.student_id));
+    $app.innerHTML = `${topbar('ทะเบียนนักเรียน', admin ? '/admin' : '/home')}
+      <div class="stats">
+        <div class="stat"><span class="muted small">นักเรียน</span><b>${all.length}</b></div>
+        <div class="stat"><span class="muted small">ห้อง</span><b>${classes.filter(Boolean).length}</b></div>
+      </div>
+      ${admin ? `<div class="card"><b>เพิ่มรายชื่อ</b>
+        <p class="muted small">รหัสที่มีอยู่แล้วจะถูกอัปเดต (ชื่อ ห้อง เลขที่) ไม่ซ้ำซ้อน</p>
+        <div class="row wrap">
+          <label class="btn green" style="flex:1;cursor:pointer">${I.down} นำเข้าไฟล์ Excel / CSV<input type="file" id="xl" accept=".xlsx,.xls,.csv,.ods" class="hidden"></label>
+          <label class="btn" style="flex:1;cursor:pointer">${I.photo} ถ่าย/เลือกรูปใบรายชื่อ<input type="file" id="img" accept="image/*" multiple class="hidden"></label>
+          <button class="btn secondary" id="add" style="flex:1">เพิ่มทีละคน</button>
+        </div>
+        <p class="muted small" style="margin:0">ไฟล์ Excel ควรมีหัวคอลัมน์ เช่น <b>เลขที่ · เลขประจำตัว · ชื่อ-นามสกุล · ชั้น/ห้อง</b> (หรือชื่อห้องอยู่บรรทัดหัวกระดาษ/ชื่อชีต) · รูปถ่ายแอปจะอ่านให้แล้วให้ตรวจแก้ก่อนบันทึก</p>
+        <p id="prog" class="small" style="margin:0"></p></div>` : ''}
+      ${classes.length ? `<div class="row wrap" style="align-items:flex-end">
+        <label class="f grow">ห้อง<select id="cls">${classes.map(c => `<option value="${esc(c)}" ${c === stuClass ? 'selected' : ''}>${esc(c || 'ไม่ระบุห้อง')} (${all.filter(x => normRoom(x.class_name) === c).length})</option>`).join('')}</select></label>
+        ${admin ? '<button class="btn danger sm" id="delcls" style="width:auto">ลบทั้งห้องนี้</button>' : ''}</div>
+      <div class="table-wrap"><table class="t">
+        <thead><tr><th>เลขที่</th><th>รหัส</th><th>ชื่อ-สกุล</th>${admin ? '<th></th>' : ''}</tr></thead>
+        <tbody>${list.map(x => `<tr><td>${x.number ?? ''}</td><td>${esc(x.student_id)}</td><td><b>${esc(x.name)}</b></td>
+          ${admin ? `<td><div class="row" style="gap:6px;justify-content:flex-end"><button class="btn secondary sm" data-ed="${esc(x.student_id)}">แก้</button><button class="btn secondary sm" data-del="${esc(x.student_id)}">ลบ</button></div></td>` : ''}</tr>`).join('')}</tbody>
+      </table></div>` : '<div class="card"><p class="muted">ยังไม่มีรายชื่อนักเรียน</p></div>'}`;
+    const cls = $('#cls'); if (cls) cls.onchange = () => { stuClass = cls.value; render(); };
+    if (!admin) return;
+    const prog = t => { $('#prog').textContent = t; };
+    $('#xl').onchange = async ev => {
+      const f = ev.target.files[0]; ev.target.value = ''; if (!f) return;
+      try {
+        prog('กำลังอ่านไฟล์…');
+        const X = await loadXLSX(), wb = X.read(await f.arrayBuffer(), { type: 'array' });
+        const rows = wb.SheetNames.flatMap(n => Roster.fromTable(X.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: false, defval: '' }), n));
+        if (!rows.length) throw new Error('ไม่พบรายชื่อในไฟล์ — ต้องมีคอลัมน์รหัส/เลขประจำตัว และชื่อ');
+        importRows = rows; importSrc = { kind: 'file', name: f.name }; render();
+      } catch (err) { prog(''); toast(err.message, 5000); }
+    };
+    $('#img').onchange = async ev => {
+      const files = [...ev.target.files]; ev.target.value = ''; if (!files.length) return;
+      try {
+        const rows = [], imgs = [];
+        for (let i = 0; i < files.length; i++) {
+          const r = await ocrRoster(files[i], t => prog(`รูป ${i + 1}/${files.length}: ${t}`));
+          rows.push(...r.rows); imgs.push(r.preview);
+        }
+        if (!rows.length) throw new Error('อ่านรายชื่อจากรูปไม่ได้ — ถ่ายให้ตรง สว่าง เห็นทั้งตาราง แล้วลองใหม่');
+        importRows = rows; importSrc = { kind: 'image', imgs }; render();
+      } catch (err) { prog(''); toast(err.message, 5000); }
+    };
+    const editOne = async x => {
+      const v = await modal(`<h2>${x ? 'แก้ข้อมูลนักเรียน' : 'เพิ่มนักเรียน'}</h2>
+        <label class="f">รหัสนักเรียน<input type="text" inputmode="numeric" id="m-id" value="${esc(x ? x.student_id : '')}" ${x ? 'disabled' : ''}></label>
+        <label class="f">ชื่อ-สกุล<input type="text" id="m-name" value="${esc(x ? x.name : '')}"></label>
+        <div class="row"><label class="f grow">ห้อง<input type="text" id="m-cls" value="${esc(x ? x.class_name : stuClass || '')}" placeholder="ม.2/3"></label>
+        <label class="f" style="width:90px">เลขที่<input type="number" id="m-no" value="${x && x.number != null ? x.number : ''}"></label></div>
+        <button class="btn" id="okb">บันทึก</button><button class="btn secondary" data-v="">ยกเลิก</button>`,
+        (m, done) => { m.querySelector('#okb').onclick = () => done({ student_id: m.querySelector('#m-id').value.trim(), name: m.querySelector('#m-name').value.trim(),
+          class_name: normRoom(m.querySelector('#m-cls').value), number: m.querySelector('#m-no').value === '' ? null : +m.querySelector('#m-no').value }); });
+      if (!v) return;
+      if (!/^\d{1,20}$/.test(v.student_id)) return toast('รหัสต้องเป็นตัวเลข');
+      if (!v.name) return toast('ใส่ชื่อด้วย');
+      try { await db.saveStudents([v]); stuClass = v.class_name; toast('บันทึกแล้ว'); render(); } catch (err) { toast(err.message); }
+    };
+    $('#add').onclick = () => editOne(null);
+    $app.querySelectorAll('[data-ed]').forEach(b => (b.onclick = () => editOne(stu(b.dataset.ed))));
+    $app.querySelectorAll('[data-del]').forEach(b => (b.onclick = async () => {
+      const x = stu(b.dataset.del);
+      if (!(await confirmBox(`ลบ ${x.name}?`, `รหัส ${x.student_id} ออกจากทะเบียน (ผลสอบเดิมไม่หาย แค่จะไม่แสดงชื่อ)`, 'ลบ', true))) return;
+      try { await db.deleteStudents([x.student_id]); toast('ลบแล้ว'); render(); } catch (err) { toast(err.message); }
+    }));
+    const dc = $('#delcls'); if (dc) dc.onclick = async () => {
+      if (!(await confirmBox(`ลบรายชื่อห้อง ${stuClass || 'ไม่ระบุห้อง'}?`, `${list.length} คน ออกจากทะเบียน (ผลสอบเดิมไม่หาย)`, 'ลบทั้งห้อง', true))) return;
+      try { await db.deleteStudents(list.map(x => x.student_id)); toast(`ลบ ${list.length} คนแล้ว`); stuClass = null; render(); } catch (err) { toast(err.message); }
+    };
+  }
+
+  /* ตรวจแก้ก่อนบันทึก */
+  function viewImportPreview() {
+    const rows = importRows;
+    const draw = () => {
+      const fresh = rows.filter(r => !stu(r.student_id)).length;
+      $app.innerHTML = `${topbar('ตรวจรายชื่อก่อนบันทึก', '/students')}
+        ${importSrc.kind === 'image' ? `<details class="card" open><summary><b>รูปต้นฉบับ</b> <span class="muted small">(เทียบกับตาราง แล้วแก้ช่องที่ผิด)</span></summary>
+          <div style="max-height:45vh;overflow:auto;margin-top:8px">${importSrc.imgs.map(u => `<img src="${u}" alt="รูปใบรายชื่อ" style="width:100%;border-radius:8px">`).join('')}</div></details>`
+          : `<p class="muted small">จากไฟล์ ${esc(importSrc.name)}</p>`}
+        <div class="card"><div class="row wrap" style="align-items:flex-end">
+          <label class="f grow">ห้องสำหรับแถวที่ไม่มีห้อง<input type="text" id="defcls" placeholder="เช่น ม.2/3" value="${esc(rows.find(r => r.class_name)?.class_name || '')}"></label>
+          <button class="btn secondary sm" id="allcls" style="width:auto">ใช้ห้องนี้กับทุกแถว</button></div>
+          <p class="small" style="margin:6px 0 0">${rows.length} คน · ใหม่ ${fresh} · อัปเดต ${rows.length - fresh}${rows.some(r => r.warn) ? ` · <span class="warn-txt">ควรตรวจ ${rows.filter(r => r.warn).length} แถว (สีส้ม)</span>` : ''}</p></div>
+        <div class="table-wrap"><table class="t edit">
+          <thead><tr><th></th><th>เลขที่</th><th>รหัส</th><th>ชื่อ-สกุล</th><th>ห้อง</th></tr></thead>
+          <tbody>${rows.map((r, i) => `<tr class="${r.warn ? 'warn-row' : ''}" title="${esc(r.warn || '')}">
+            <td><input type="checkbox" data-i="${i}" data-k="on" ${r.off ? '' : 'checked'} aria-label="นำเข้าแถวนี้"></td>
+            <td><input type="number" data-i="${i}" data-k="number" value="${r.number ?? ''}" style="width:64px"></td>
+            <td><input type="text" inputmode="numeric" data-i="${i}" data-k="student_id" value="${esc(r.student_id)}" style="width:100px"></td>
+            <td><input type="text" data-i="${i}" data-k="name" value="${esc(r.name)}" style="min-width:220px">${r.warn ? `<div class="small warn-txt">${esc(r.warn)}</div>` : ''}</td>
+            <td><input type="text" data-i="${i}" data-k="class_name" value="${esc(r.class_name)}" style="width:80px"></td></tr>`).join('')}</tbody>
+        </table></div>
+        <div class="row wrap">
+          <button class="btn secondary" id="cancel" style="flex:1">ยกเลิก</button>
+          <button class="btn" id="save" style="flex:2">บันทึก ${rows.filter(r => !r.off).length} คนลงทะเบียน</button></div>`;
+      $app.querySelectorAll('[data-i]').forEach(inp => (inp.onchange = () => {
+        const r = rows[+inp.dataset.i], k = inp.dataset.k;
+        if (k === 'on') r.off = !inp.checked;
+        else if (k === 'number') r.number = inp.value === '' ? null : +inp.value;
+        else r[k] = inp.value.trim();
+        if (k === 'on') $('#save').textContent = `บันทึก ${rows.filter(x => !x.off).length} คนลงทะเบียน`;
+      }));
+      $('#allcls').onclick = () => { const c = normRoom($('#defcls').value); rows.forEach(r => { r.class_name = c; }); draw(); };
+      $('#cancel').onclick = () => { importRows = null; render(); };
+      $('#save').onclick = async () => {
+        const def = normRoom($('#defcls').value), seen = new Map();
+        for (const r of rows.filter(x => !x.off)) {
+          const id = Roster.toArabic(r.student_id).replace(/\D/g, '');
+          if (!id) return toast(`แถวเลขที่ ${r.number ?? '?'}: ไม่มีรหัส`, 4000);
+          if (!r.name) return toast(`รหัส ${id}: ไม่มีชื่อ`, 4000);
+          seen.set(id, { student_id: id, name: r.name, class_name: normRoom(r.class_name || def), number: Number.isFinite(r.number) ? r.number : null });
+        }
+        if (!seen.size) return toast('ไม่ได้เลือกแถวไหนเลย');
+        $('#save').disabled = true;
+        try {
+          const n = await db.saveStudents([...seen.values()]);
+          stuClass = [...seen.values()][0].class_name; importRows = null; toast(`บันทึก ${n} คนแล้ว`); render();
+        } catch (err) { $('#save').disabled = false; toast(err.message, 5000); }
+      };
+    };
+    draw();
+  }
+
+  /* อ่านรูปใบรายชื่อ: OpenCV ลบเส้นตาราง → Tesseract (ไทย+อังกฤษ) → แยกเป็นแถว */
+  const TESS_URL = 'https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.min.js';
+  let tessReady = null;
+  function loadTess() {
+    if (window.Tesseract) return Promise.resolve(window.Tesseract);
+    if (!tessReady) tessReady = new Promise((res, rej) => {
+      const s = document.createElement('script'); s.src = TESS_URL;
+      s.onload = () => res(window.Tesseract); s.onerror = () => { tessReady = null; rej(new Error('โหลดตัวอ่านตัวหนังสือไม่สำเร็จ ตรวจสอบอินเทอร์เน็ต')); };
+      document.head.appendChild(s);
+    });
+    return tessReady;
+  }
+  async function ocrRoster(file, onProgress) {
+    onProgress('เตรียมรูป…');
+    const [O, T] = await Promise.all([loadCV(), loadTess()]), cv = window.cv;
+    const src = await fileToMat(file), g = new cv.Mat(), bw = new cv.Mat(), hor = new cv.Mat(), ver = new cv.Mat(), lines = new cv.Mat(), out = new cv.Mat();
+    let canvas, preview;
+    try {
+      cv.cvtColor(src, g, cv.COLOR_RGBA2GRAY);
+      const s = 2000 / Math.max(g.cols, g.rows);
+      if (s < 1 || s > 1.3) cv.resize(g, g, new cv.Size(Math.round(g.cols * s), Math.round(g.rows * s)), 0, 0, s < 1 ? cv.INTER_AREA : cv.INTER_CUBIC);
+      cv.adaptiveThreshold(g, bw, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C, cv.THRESH_BINARY_INV, 31, 15);
+      const kh = cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(Math.floor(bw.cols / 25), 1));
+      const kv = cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(1, Math.floor(bw.rows / 25)));
+      const k3 = cv.Mat.ones(3, 3, cv.CV_8U);
+      cv.morphologyEx(bw, hor, cv.MORPH_OPEN, kh); cv.morphologyEx(bw, ver, cv.MORPH_OPEN, kv);
+      cv.bitwise_or(hor, ver, lines); cv.dilate(lines, lines, k3);
+      cv.bitwise_not(lines, lines); cv.bitwise_and(bw, lines, out); cv.bitwise_not(out, out);
+      kh.delete(); kv.delete(); k3.delete();
+      canvas = document.createElement('canvas'); cv.imshow(canvas, out);
+      const pv = document.createElement('canvas'), ps = Math.min(1, 1000 / g.cols); pv.width = g.cols * ps; pv.height = g.rows * ps;
+      const tmp = document.createElement('canvas'); cv.imshow(tmp, g); pv.getContext('2d').drawImage(tmp, 0, 0, pv.width, pv.height);
+      preview = pv.toDataURL('image/jpeg', 0.7);
+    } finally { [src, g, bw, hor, ver, lines, out].forEach(m => m.delete()); }
+    onProgress('กำลังอ่านตัวหนังสือ… (ครั้งแรกโหลดข้อมูลภาษาไทยสักครู่)');
+    const w = await T.createWorker('tha+eng', 1, { logger: m => { if (m.status === 'recognizing text') onProgress(`กำลังอ่านตัวหนังสือ ${Math.round(m.progress * 100)}%`); } });
+    try {
+      await w.setParameters({ preserve_interword_spaces: '1', tessedit_pageseg_mode: '6' });
+      const { data } = await w.recognize(canvas);
+      onProgress('');
+      return { rows: Roster.fromLines(data.text.split('\n')), preview };
+    } finally { await w.terminate(); }
+  }
+
   async function viewAdmin() {
     document.body.classList.add('wide');
     const me = db.user();
@@ -1275,6 +1486,11 @@
           </div>
           <label class="f">ชื่อโรงเรียน<input type="text" id="s-name" value="${esc(school.name || '')}" placeholder="เช่น โรงเรียนวารินชำราบ"></label>
           <button class="btn secondary" id="s-save">บันทึกชื่อโรงเรียน</button>
+        </div>
+        <div class="card">
+          <h2>ทะเบียนนักเรียน</h2>
+          <p class="muted small">ใส่ชื่อนักเรียนครั้งเดียว ครูทุกคนจะเห็นชื่อแทนรหัส และเรียงตามเลขที่ — นำเข้าจาก Excel/CSV หรือถ่ายรูปใบรายชื่อ</p>
+          <button class="btn" data-go="/students">จัดการทะเบียนนักเรียน (${ROSTER.size} คน)</button>
         </div>
         <div class="card">
           <h2>ภาพรวม</h2>
