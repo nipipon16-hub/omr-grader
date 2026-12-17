@@ -530,8 +530,8 @@
     // แถวบน: ตรา + ชื่อกระดาษ + วิชา/รหัสวิชา
     let tx = 120;
     if (profile && profile.logo) {
-      try { const im = await loadImg(profile.logo); const s = 108 / Math.max(im.width, im.height);
-        g.drawImage(im, 112 + (108 - im.width * s) / 2, 96 + (108 - im.height * s) / 2, im.width * s, im.height * s); tx = 240; } catch (err) { /* ข้ามตรา */ }
+      try { const im = await loadImg(profile.logo); const S = 94, s = S / Math.max(im.width, im.height);   // ตรา y 94-188 ไม่ชนป้ายรหัสนักเรียน
+        g.drawImage(im, 112 + (S - im.width * s) / 2, 94 + (S - im.height * s) / 2, im.width * s, im.height * s); tx = 226; } catch (err) { /* ข้ามตรา */ }
     }
     t('กระดาษคำตอบ', tx, 150, 50, true);
     if (profile && profile.school) {
@@ -544,8 +544,8 @@
     field('รหัสวิชา', e.subject_code || '', 840, 1140, 204, 27);
     // ป้ายรหัสนักเรียน / ชุด / หัวคอลัมน์ ก ข ค ง
     const idb = L.idBubbles;
-    if (idb.length) t('รหัสนักเรียน', idb[0][0][0] - r, L.idTop - 26, 24, true);
-    if (L.examSets.length) t('ชุด', L.setBubbles[0][0], L.idTop - 26, 24, true, 'center');
+    if (idb.length) t('รหัสนักเรียน', idb[0][0][0] - r, L.idTop - 22, 23, true);
+    if (L.examSets.length) t('ชุด', L.setBubbles[0][0], L.idTop - 22, 23, true, 'center');
     const qb = L.questionBubbles;
     for (let col = 0; col < L.numColumns; col++) {
       const first = col * L.questionsPerColumn; if (first >= L.numQuestions) break;
