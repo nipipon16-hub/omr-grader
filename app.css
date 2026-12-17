@@ -161,3 +161,26 @@ body.camera main { color: #fff; }
 .chips { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; }
 .chip { flex: none; height: 40px; padding: 0 16px; border-radius: 999px; border: 2px solid var(--line); background: var(--card); color: #374151; font-weight: 600; font-size: 15px; }
 .chip.on { background: var(--blue); border-color: var(--blue); color: #fff; }
+
+/* ---------- จอกว้าง: คอม / iPad ---------- */
+.nav-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.nav-btn { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 14px; border-radius: 12px; background: var(--card); color: var(--ink); font-weight: 600; font-size: 15px; }
+.row.wrap { flex-wrap: wrap; }
+.btn.sm { min-height: 36px; width: auto; padding: 0 12px; font-size: 13px; border-radius: 10px; white-space: nowrap; }
+.pill-s { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: #F3F4F6; }
+.warn-txt { color: var(--warn); font-weight: 700; }
+select { font: inherit; font-size: 16px; height: 48px; border-radius: 12px; border: 2px solid var(--line); background: var(--card); padding: 0 10px; color: var(--ink); width: 100%; }
+.table-wrap { overflow-x: auto; background: var(--card); border-radius: 16px; }
+table.gradebook th, table.gradebook td { white-space: nowrap; text-align: center; padding: 8px 10px; }
+table.gradebook th:first-child, table.gradebook td:first-child { position: sticky; left: 0; background: var(--card); text-align: left; z-index: 1; }
+table.gradebook thead th { position: sticky; top: 0; background: #F9FAFB; z-index: 2; vertical-align: bottom; }
+table.gradebook tbody tr:nth-child(even) td { background: #FAFAFB; }
+.cols { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 820px) {
+  body.wide main { max-width: 1120px; padding-left: 32px; padding-right: 32px; }
+  body.wide .list:not(.single) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  body.wide .cols { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+  body.wide .hero .btn, body.wide > main > .btn, body.wide main > a.btn { max-width: 520px; }
+  body.wide .stats { max-width: 720px; }
+}
+@media (min-width: 1200px) { body.wide .list.grid2 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }

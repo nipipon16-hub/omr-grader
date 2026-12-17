@@ -3,30 +3,67 @@
 (function () {
   'use strict';
   const nowISO = () => new Date().toISOString();
+  const TRASH_DAYS = 30;
+  const EXAM_FIELDS = ['name', 'subject', 'subject_code', 'class_name', 'term', 'num_questions', 'num_choices', 'num_sets',
+    'answer_key', 'points', 'dropped', 'sheet_code', 'created_at'];
+  const SUB_FIELDS = ['student_id', 'exam_set', 'score', 'max_score', 'chosen', 'correct', 'read', 'overrides', 'flags',
+    'needs_review', 'created_at', 'updated_at'];
+  const pick = (o, keys) => Object.fromEntries(keys.filter(k => o[k] !== undefined).map(k => [k, o[k]]));
+  const oldTrash = e => e.deleted_at && Date.now() - new Date(e.deleted_at).getTime() > TRASH_DAYS * 864e5;
+  const matches = (e, f) => (f.class_name === undefined || (e.class_name || '') === f.class_name)
+    && (f.term === undefined || (e.term || '') === f.term);
+
+  function withCounts(e, subs) {
+    return { ...e, scanned: subs.length, review: subs.filter(s => s.needs_review).length,
+      avg: subs.length ? subs.reduce((a, s) => a + Number(s.score), 0) / subs.length : null };
+  }
+
+  function makeBackup(profile, exams, subs) {
+    return { app: 'omr-grader', version: 1, exported_at: nowISO(),
+      teacher: { name: profile.name, school: profile.school, email: profile.email },
+      exams: exams.map(e => ({ ...pick(e, EXAM_FIELDS), sheet_code: e.sheet_code ?? (e.id & 0xFFFF),
+        submissions: subs.filter(s => s.exam_id === e.id).map(s => pick(s, SUB_FIELDS)) })) };
+  }
+  function checkBackup(data) {
+    if (!data || data.app !== 'omr-grader' || !Array.isArray(data.exams)) throw new Error('ไฟล์นี้ไม่ใช่ไฟล์สำรองของแอปตรวจข้อสอบ');
+    return data;
+  }
 
   // ---------------------------------------------------------------- Supabase
   function supabaseDB(url, key) {
     // PKCE: Google ส่งกลับมาเป็น ?code=... (ไม่ไปชนกับ #/หน้า ของแอป)
     const sb = window.supabase.createClient(url, key, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'pkce' } });
     const appUrl = () => location.origin + location.pathname;
-    let profile = null;
+    let profile = null, school = { name: '', logo: null };
     const must = ({ data, error }) => { if (error) throw new Error(thaiError(error.message)); return data; };
 
     async function loadUser() {
       const { data } = await sb.auth.getSession();
       const u = data.session && data.session.user;
       if (!u) { profile = null; return null; }
-      const p = await sb.from('profiles').select('*').eq('id', u.id).maybeSingle();
-      profile = { id: u.id, email: u.email, name: (p.data && p.data.name) || u.email, school: (p.data && p.data.school) || '', logo: (p.data && p.data.logo) || null };
+      const [p, s] = await Promise.all([sb.from('profiles').select('*').eq('id', u.id).maybeSingle(),
+        sb.from('school_settings').select('name, logo').eq('id', 1).maybeSingle()]);
+      const d = p.data || {};
+      profile = { id: u.id, email: u.email, name: d.name || u.email, school: d.school || '', logo: d.logo || null,
+        role: d.role || 'teacher', active: d.active !== false };
+      school = (s && s.data) || { name: '', logo: null };
       return profile;
+    }
+    async function allSubs(examIds) {
+      if (!examIds.length) return [];
+      const out = [];
+      for (let i = 0; i < examIds.length; i += 50)
+        out.push(...must(await sb.from('submissions').select('*').in('exam_id', examIds.slice(i, i + 50))));
+      return out;
     }
 
     return {
       mode: 'supabase',
       init: loadUser,
       user: () => profile,
-      async signUp({ email, password, name, school }) {
-        const data = must(await sb.auth.signUp({ email, password, options: { data: { name, school } } }));
+      school: () => school,
+      async signUp({ email, password, name, school: sc }) {
+        const data = must(await sb.auth.signUp({ email, password, options: { data: { name, school: sc } } }));
         if (!data.session) return { needsConfirm: true };
         await loadUser(); return { needsConfirm: false };
       },
@@ -41,16 +78,31 @@
       async deleteAccount() { must(await sb.rpc('delete_my_account')); await sb.auth.signOut(); profile = null; },
 
       async listExams() {
-        const exams = must(await sb.from('exams').select('*').order('created_at', { ascending: false }));
+        const exams = must(await sb.from('exams').select('*').is('deleted_at', null).order('created_at', { ascending: false }));
         const subs = must(await sb.from('submissions').select('exam_id, needs_review, score'));
         return exams.map(e => withCounts(e, subs.filter(s => s.exam_id === e.id)));
       },
       async getExam(id) { return must(await sb.from('exams').select('*').eq('id', id).single()); },
       async createExam(o) { return must(await sb.from('exams').insert(o).select().single()); },
       async updateExam(id, patch) { return must(await sb.from('exams').update(patch).eq('id', id).select().single()); },
-      async deleteExam(id) { must(await sb.from('exams').delete().eq('id', id)); },
+      // ถังขยะ
+      async trashExam(id) { must(await sb.from('exams').update({ deleted_at: nowISO() }).eq('id', id)); },
+      async restoreExam(id) { must(await sb.from('exams').update({ deleted_at: null }).eq('id', id)); },
+      async purgeExam(id) { must(await sb.from('exams').delete().eq('id', id)); },
+      async listTrash() {
+        const rows = must(await sb.from('exams').select('*').not('deleted_at', 'is', null).order('deleted_at', { ascending: false }));
+        const old = rows.filter(oldTrash);
+        if (old.length) must(await sb.from('exams').delete().in('id', old.map(e => e.id)));   // เกิน 30 วัน ลบถาวร
+        return rows.filter(e => !oldTrash(e));
+      },
+      async trashWhere(f) {
+        const rows = (await this.listExams()).filter(e => matches(e, f));
+        if (rows.length) must(await sb.from('exams').update({ deleted_at: nowISO() }).in('id', rows.map(e => e.id)));
+        return rows.length;
+      },
 
       async listSubs(examId) { return must(await sb.from('submissions').select('*').eq('exam_id', examId).order('student_id')); },
+      listSubsFor: allSubs,
       async getSub(id) { return must(await sb.from('submissions').select('*').eq('id', id).single()); },
       async findSub(examId, sid) {
         return must(await sb.from('submissions').select('*').eq('exam_id', examId).eq('student_id', sid).maybeSingle());
@@ -60,6 +112,35 @@
         return must(await sb.from('submissions').update({ ...patch, updated_at: nowISO() }).eq('id', id).select().single());
       },
       async deleteSub(id) { must(await sb.from('submissions').delete().eq('id', id)); },
+
+      // สำรอง / กู้คืน
+      async exportAll() {
+        const exams = must(await sb.from('exams').select('*').is('deleted_at', null).order('created_at'));
+        return makeBackup(profile, exams, await allSubs(exams.map(e => e.id)));
+      },
+      async importAll(data) {
+        checkBackup(data);
+        const have = new Set(must(await sb.from('exams').select('sheet_code').is('deleted_at', null)).map(e => e.sheet_code));
+        let added = 0, skipped = 0, subs = 0;
+        for (const x of data.exams) {
+          if (have.has(x.sheet_code)) { skipped++; continue; }
+          const e = must(await sb.from('exams').insert(pick(x, EXAM_FIELDS)).select().single());
+          const rows = (x.submissions || []).map(s => ({ ...pick(s, SUB_FIELDS), exam_id: e.id }));
+          for (let i = 0; i < rows.length; i += 200) must(await sb.from('submissions').insert(rows.slice(i, i + 200)));
+          added++; subs += rows.length; have.add(e.sheet_code);
+        }
+        return { added, skipped, subs };
+      },
+
+      // แอดมิน
+      async listTeachers() {
+        const [ps, st] = await Promise.all([sb.from('profiles').select('id, name, school, email, role, active, created_at').order('created_at'),
+          sb.rpc('admin_teacher_stats')]);
+        const stats = Object.fromEntries((must(st) || []).map(r => [r.teacher_id, r]));
+        return must(ps).map(p => ({ ...p, exams: Number((stats[p.id] || {}).exams || 0), scanned: Number((stats[p.id] || {}).scanned || 0) }));
+      },
+      async setTeacher(id, patch) { must(await sb.from('profiles').update(pick(patch, ['role', 'active'])).eq('id', id)); },
+      async saveSchool(p) { must(await sb.from('school_settings').update({ ...p, updated_at: nowISO() }).eq('id', 1)); Object.assign(school, p); },
     };
   }
 
@@ -72,12 +153,8 @@
     if (/Failed to fetch|NetworkError/i.test(m)) return 'เชื่อมต่ออินเทอร์เน็ตไม่ได้';
     if (/rate limit/i.test(m)) return 'ลองบ่อยเกินไป รอสักครู่แล้วลองใหม่';
     if (/provider is not enabled|Unsupported provider/i.test(m)) return 'ยังไม่ได้เปิดการเข้าด้วย Google ใน Supabase';
+    if (/row-level security/i.test(m)) return 'ไม่มีสิทธิ์ทำรายการนี้ (บัญชีอาจถูกระงับ)';
     return m;
-  }
-
-  function withCounts(e, subs) {
-    return { ...e, scanned: subs.length, review: subs.filter(s => s.needs_review).length,
-      avg: subs.length ? subs.reduce((a, s) => a + Number(s.score), 0) / subs.length : null };
   }
 
   // ---------------------------------------------------------------- โหมดทดลอง
@@ -91,26 +168,33 @@
     const hash = s => { let h = 5381; for (const c of s) h = (h * 33) ^ c.charCodeAt(0); return (h >>> 0).toString(36); };
     const tick = () => new Promise(r => setTimeout(r, 30));
     const notFound = () => { throw new Error('ไม่พบข้อมูล'); };
+    const users = () => get('omr_demo_users', {});
+    const school = () => get('omr_demo_school', { name: '', logo: null });
+    const isAdmin = () => profile && profile.role === 'admin' && profile.active;
+    const needAdmin = () => { if (!isAdmin()) throw new Error('ไม่มีสิทธิ์ทำรายการนี้'); };
 
     return {
       mode: 'demo',
       async init() {
-        const uid = get('omr_demo_session', null), users = get('omr_demo_users', {});
-        const u = Object.values(users).find(x => x.id === uid);
-        profile = u ? { id: u.id, email: u.email, name: u.name, school: u.school, logo: u.logo || null } : null;
+        const uid = get('omr_demo_session', null);
+        const u = Object.values(users()).find(x => x.id === uid);
+        profile = u ? { id: u.id, email: u.email, name: u.name, school: u.school, logo: u.logo || null,
+          role: u.role || 'teacher', active: u.active !== false } : null;
         return profile;
       },
       user: () => profile,
-      async signUp({ email, password, name, school }) {
+      school,
+      async signUp({ email, password, name, school: sc }) {
         await tick(); email = email.trim().toLowerCase();
-        const users = get('omr_demo_users', {});
-        if (users[email]) throw new Error('อีเมลนี้สมัครไว้แล้ว');
+        const us = users();
+        if (us[email]) throw new Error('อีเมลนี้สมัครไว้แล้ว');
         const id = 'demo-' + Date.now().toString(36);
-        users[email] = { id, email, name, school, pw: hash(password) }; set('omr_demo_users', users);
+        const role = Object.values(us).some(x => x.role === 'admin') ? 'teacher' : 'admin';
+        us[email] = { id, email, name, school: sc, pw: hash(password), role, active: true, created_at: nowISO() }; set('omr_demo_users', us);
         set('omr_demo_session', id); await this.init(); return { needsConfirm: false };
       },
       async signIn(email, password) {
-        await tick(); const u = get('omr_demo_users', {})[email.trim().toLowerCase()];
+        await tick(); const u = users()[email.trim().toLowerCase()];
         if (!u || u.pw !== hash(password)) throw new Error('อีเมลหรือรหัสผ่านไม่ถูกต้อง');
         set('omr_demo_session', u.id); return this.init();
       },
@@ -119,38 +203,50 @@
       async signInGoogle() { throw new Error('โหมดทดลองเข้าด้วย Google ไม่ได้'); },
       async signOut() { LS.removeItem('omr_demo_session'); profile = null; },
       async updateProfile(p) {
-        const users = get('omr_demo_users', {}); Object.assign(users[profile.email], p); set('omr_demo_users', users);
-        Object.assign(profile, p);
+        const us = users(); Object.assign(us[profile.email], p); set('omr_demo_users', us); Object.assign(profile, p);
       },
       async deleteAccount() {
-        const users = get('omr_demo_users', {}); delete users[profile.email]; set('omr_demo_users', users);
+        const us = users(); delete us[profile.email]; set('omr_demo_users', us);
         LS.removeItem('omr_demo_data_' + profile.id); return this.signOut();
       },
       async listExams() {
         await tick(); const s = store();
-        return s.exams.slice().reverse().map(e => withCounts(e, s.subs.filter(x => x.exam_id === e.id)));
+        return s.exams.filter(e => !e.deleted_at).reverse().map(e => withCounts(e, s.subs.filter(x => x.exam_id === e.id)));
       },
       async getExam(id) { return store().exams.find(e => e.id === +id) || notFound(); },
       async createExam(o) {
-        const s = store(); const e = { answer_key: {}, points: null, dropped: [], num_choices: 4, num_sets: 1,
-          ...o, id: s.seq++, teacher_id: profile.id, created_at: nowISO() };
+        const s = store(); const id = s.seq++;
+        const e = { answer_key: {}, points: null, dropped: [], num_choices: 4, num_sets: 1, subject: '', subject_code: '', class_name: '', term: '',
+          created_at: nowISO(), ...o, id, sheet_code: o.sheet_code ?? (id & 0xFFFF), teacher_id: profile.id, deleted_at: null };
         s.exams.push(e); save(s); return e;
       },
       async updateExam(id, patch) {
         const s = store(), e = s.exams.find(x => x.id === +id) || notFound(); Object.assign(e, patch); save(s); return e;
       },
-      async deleteExam(id) {
+      async trashExam(id) { return this.updateExam(id, { deleted_at: nowISO() }); },
+      async restoreExam(id) { return this.updateExam(id, { deleted_at: null }); },
+      async purgeExam(id) {
         const s = store(); s.exams = s.exams.filter(e => e.id !== +id); s.subs = s.subs.filter(x => x.exam_id !== +id); save(s);
+      },
+      async listTrash() {
+        const s = store(), old = s.exams.filter(oldTrash).map(e => e.id);
+        if (old.length) { s.exams = s.exams.filter(e => !old.includes(e.id)); s.subs = s.subs.filter(x => !old.includes(x.exam_id)); save(s); }
+        return s.exams.filter(e => e.deleted_at).sort((a, b) => b.deleted_at.localeCompare(a.deleted_at));
+      },
+      async trashWhere(f) {
+        const s = store(); let n = 0;
+        s.exams.forEach(e => { if (!e.deleted_at && matches(e, f)) { e.deleted_at = nowISO(); n++; } }); save(s); return n;
       },
       async listSubs(examId) {
         return store().subs.filter(x => x.exam_id === +examId).sort((a, b) => a.student_id.localeCompare(b.student_id));
       },
+      async listSubsFor(ids) { const set_ = new Set(ids.map(Number)); return store().subs.filter(x => set_.has(x.exam_id)); },
       async getSub(id) { return store().subs.find(x => x.id === +id) || notFound(); },
       async findSub(examId, sid) { return store().subs.find(x => x.exam_id === +examId && x.student_id === sid) || null; },
       async insertSub(o) {
         const s = store();
         if (s.subs.some(x => x.exam_id === o.exam_id && x.student_id === o.student_id)) throw new Error('รหัสนักเรียนนี้มีอยู่แล้วในการสอบนี้');
-        const row = { ...o, id: s.seq++, teacher_id: profile.id, created_at: nowISO(), updated_at: nowISO() };
+        const row = { created_at: nowISO(), updated_at: nowISO(), ...o, id: s.seq++, teacher_id: profile.id };
         s.subs.push(row); save(s); return row;
       },
       async updateSub(id, patch) {
@@ -160,6 +256,36 @@
         Object.assign(r, patch, { updated_at: nowISO() }); save(s); return r;
       },
       async deleteSub(id) { const s = store(); s.subs = s.subs.filter(x => x.id !== +id); save(s); },
+      async exportAll() { const s = store(); return makeBackup(profile, s.exams.filter(e => !e.deleted_at), s.subs); },
+      async importAll(data) {
+        checkBackup(data);
+        const have = new Set(store().exams.filter(e => !e.deleted_at).map(e => e.sheet_code));
+        let added = 0, skipped = 0, subs = 0;
+        for (const x of data.exams) {
+          if (have.has(x.sheet_code)) { skipped++; continue; }
+          const e = await this.createExam(pick(x, EXAM_FIELDS));
+          for (const r of x.submissions || []) { await this.insertSub({ ...pick(r, SUB_FIELDS), exam_id: e.id }); subs++; }
+          added++; have.add(e.sheet_code);
+        }
+        return { added, skipped, subs };
+      },
+      async listTeachers() {
+        needAdmin();
+        return Object.values(users()).map(u => {
+          const d = get('omr_demo_data_' + u.id, { exams: [], subs: [] });
+          return { id: u.id, name: u.name, school: u.school || '', email: u.email, role: u.role || 'teacher', active: u.active !== false,
+            created_at: u.created_at, exams: d.exams.filter(e => !e.deleted_at).length, scanned: d.subs.length };
+        });
+      },
+      async setTeacher(id, patch) {
+        needAdmin(); const us = users(), u = Object.values(us).find(x => x.id === id) || notFound();
+        const next = { ...u, ...patch };
+        const admins = Object.values(us).filter(x => x.id !== id && x.role === 'admin' && x.active !== false);
+        if (u.role === 'admin' && (next.role !== 'admin' || next.active === false) && !admins.length) throw new Error('ต้องมีแอดมินที่ใช้งานอยู่อย่างน้อย 1 คน');
+        Object.assign(u, patch); set('omr_demo_users', us);
+        if (id === profile.id) Object.assign(profile, patch);
+      },
+      async saveSchool(p) { needAdmin(); set('omr_demo_school', { ...school(), ...p }); },
     };
   }
 
