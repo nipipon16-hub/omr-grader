@@ -615,7 +615,8 @@
     }
     if (L.rooms) {                    // ชั้น (ม.1-6) + ห้อง 2 หลัก
       const rb = L.roomBubbles;
-      t('ชั้น', rb[0][0][0], 192, 21, true, 'center');
+      t('ชั้น ม.', rb[0][0][0], 192, 21, true, 'center');
+      t('/', (rb[0][0][0] + rb[1][0][0]) / 2, 232, 30, true, 'center');      // ม.[ ] / [ ][ ]
       t('ห้อง', (rb[1][0][0] + rb[2][0][0]) / 2, 192, 21, true, 'center');
       g.lineWidth = 2; rb.forEach(col => g.strokeRect(col[0][0] - 18, 202, 36, 36));
     }
