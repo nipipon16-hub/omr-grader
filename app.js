@@ -512,13 +512,26 @@
   // ---- กระดาษคำตอบ: ฐาน OMR จาก OpenCV + หัวกระดาษภาษาไทย/ตราโรงเรียนวาดด้วย canvas
   const FONT_TH = "'IBM Plex Sans Thai', 'Sarabun', 'Noto Sans Thai', sans-serif";
   const loadImg = src => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
-  async function composeSheet(O, e, profile) {
+  const SHEET_GREEN = [24, 128, 70];   // สีเขียวกระดาษคำตอบ (#188046)
+  async function composeSheet(O, e, profile, theme = 'green') {
     const L = O.SheetLayout.auto(e.num_questions, e.num_choices, e.num_sets);
     const mat = O.renderSheet(L, '', e.id, { plain: true });
     const cvs = document.createElement('canvas'); window.cv.imshow(cvs, mat); mat.delete();
+    const ink = theme === 'green' ? `rgb(${SHEET_GREEN.join(',')})` : '#000';
+    if (theme === 'green') {           // ย้อมเส้น/วง/ตัวเลขเป็นสีเขียว ยกเว้นมุมดำ แถบทิศ และแถบรหัส
+      const mk = O.renderSheet(L, '', e.id, { marksOnly: true }), keep = mk.data;
+      const ctx0 = cvs.getContext('2d'), id = ctx0.getImageData(0, 0, cvs.width, cvs.height), px = id.data;
+      for (let i = 0, j = 0; j < keep.length; i += 4, j++) {
+        if (keep[j] < 128) continue;
+        const t = (255 - px[i]) / 255;
+        if (t <= 0) continue;
+        px[i] = 255 - (255 - SHEET_GREEN[0]) * t; px[i + 1] = 255 - (255 - SHEET_GREEN[1]) * t; px[i + 2] = 255 - (255 - SHEET_GREEN[2]) * t;
+      }
+      ctx0.putImageData(id, 0, 0); mk.delete();
+    }
     try { await Promise.all([document.fonts.load(`700 48px ${FONT_TH}`), document.fonts.load(`400 26px ${FONT_TH}`)]); } catch (err) { /* ใช้ฟอนต์สำรอง */ }
     const g = cvs.getContext('2d'), r = L.bubbleRadius;
-    g.fillStyle = '#000'; g.strokeStyle = '#000'; g.textBaseline = 'alphabetic';
+    g.fillStyle = ink; g.strokeStyle = ink; g.textBaseline = 'alphabetic';
     const t = (s, x, y, size, bold, align = 'left') => { g.font = `${bold ? 700 : 400} ${size}px ${FONT_TH}`; g.textAlign = align; g.fillText(s, x, y); };
     const line = (x1, x2, y) => { g.lineWidth = 1.5; g.beginPath(); g.moveTo(x1, y); g.lineTo(x2, y); g.stroke(); };
     const field = (label, value, x, xEnd, y, size = 26) => {
@@ -562,11 +575,12 @@
   }
 
   let sheetMode = (() => { try { return localStorage.getItem('omr_sheet_mode') || 'a5x2'; } catch (e) { return 'a5x2'; } })();
+  let sheetTheme = (() => { try { return localStorage.getItem('omr_sheet_theme') || 'green'; } catch (e) { return 'green'; } })();
   async function viewSheet(id) {
     const e = await db.getExam(id);
     $app.innerHTML = `${topbar('กระดาษคำตอบ', `/exam/${e.id}`)}${loading('กำลังสร้างกระดาษคำตอบ… (ครั้งแรกใช้เวลาสักครู่)')}`;
     const O = await loadCV();
-    const sheet = await composeSheet(O, e, db.user());
+    const sheet = await composeSheet(O, e, db.user(), sheetTheme);
     const url = sheet.toDataURL('image/png');
     // ภาพ A4 แนวนอน 300dpi ที่มี 2 ชุด (ไว้ดาวน์โหลด/ส่งร้านพิมพ์)
     const two = document.createElement('canvas'); two.width = 3508; two.height = 2480;
@@ -582,12 +596,13 @@
         <p class="muted small">${esc(examLabel(e))} · ${e.num_questions} ข้อ · รหัสการสอบ ${e.id & 0xFFFF}</p>
         ${(db.user() || {}).logo ? '' : `<div class="demo-banner">บัญชีนี้ (${esc((db.user() || {}).email || '')}) ยังไม่มีตราโรงเรียน — <a href="#/account"><b>เพิ่มตราที่บัญชีของฉัน</b></a></div>`}
         <div class="seg" id="mode"><button data-v="a5x2" class="${a5 ? 'on' : ''}">A4 ได้ 2 ชุด (ตัดครึ่ง)</button><button data-v="a4" class="${a5 ? '' : 'on'}">A4 ชุดเดียว</button></div>
+        <div class="seg" id="theme"><button data-v="green" class="${sheetTheme === 'green' ? 'on' : ''}">สีเขียว</button><button data-v="bw" class="${sheetTheme === 'bw' ? 'on' : ''}">ขาวดำ</button></div>
         <div id="print-area" class="${a5 ? 'two-up' : 'one-up'}">${a5
           ? `<img src="${url}" alt="กระดาษคำตอบชุดที่ 1"><img src="${url}" alt="กระดาษคำตอบชุดที่ 2">`
           : `<img src="${url}" alt="กระดาษคำตอบ">`}</div>
         <div class="info">${a5
-          ? 'ตั้งเครื่องพิมพ์: กระดาษ <b>A4 แนวนอน</b> · ขนาด <b>100% / Actual size</b> (ห้ามเลือก Fit to page) · พิมพ์แล้วตัดตามเส้นประตรงกลาง <b>ต้องตัดแยกก่อนสแกน</b>'
-          : 'ตั้งเครื่องพิมพ์: กระดาษ <b>A4 แนวตั้ง</b> · ขนาด <b>100% / Actual size</b>'}
+          ? (sheetTheme === 'green' ? 'แบบสีเขียวต้องพิมพ์ด้วยเครื่องพิมพ์สี (สี่เหลี่ยมดำ 4 มุมต้องเป็นสีดำเข้ม) · ' : '') + 'ตั้งเครื่องพิมพ์: กระดาษ <b>A4 แนวนอน</b> · ขนาด <b>100% / Actual size</b> (ห้ามเลือก Fit to page) · พิมพ์แล้วตัดตามเส้นประตรงกลาง <b>ต้องตัดแยกก่อนสแกน</b>'
+          : (sheetTheme === 'green' ? 'แบบสีเขียวต้องพิมพ์ด้วยเครื่องพิมพ์สี · ' : '') + 'ตั้งเครื่องพิมพ์: กระดาษ <b>A4 แนวตั้ง</b> · ขนาด <b>100% / Actual size</b>'}
           <br>ตราโรงเรียนและชื่อโรงเรียนตั้งได้ที่หน้า <a href="#/account">บัญชีของฉัน</a></div>
         <button class="btn" id="print">พิมพ์</button>
         <a class="btn secondary" href="${a5 ? url2 : url}" download="answer-sheet-${e.id}${a5 ? '-2up' : ''}.png">${I.down} ดาวน์โหลดรูปสำหรับพิมพ์ (PNG)</a>`;
@@ -595,6 +610,11 @@
         const b = ev.target.closest('[data-v]'); if (!b) return;
         sheetMode = b.dataset.v; try { localStorage.setItem('omr_sheet_mode', sheetMode); } catch (err) { /* ignore */ }
         draw();
+      };
+      $('#theme').onclick = ev => {
+        const b = ev.target.closest('[data-v]'); if (!b || b.dataset.v === sheetTheme) return;
+        sheetTheme = b.dataset.v; try { localStorage.setItem('omr_sheet_theme', sheetTheme); } catch (err) { /* ignore */ }
+        render();
       };
       $('#print').onclick = () => {
         let st = document.getElementById('page-style');
