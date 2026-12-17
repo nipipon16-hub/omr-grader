@@ -66,13 +66,13 @@ try:
         # สแกนด้วยกล้อง (ถ่ายอัตโนมัติ)
         pg.get_by_role("button", name="สแกนกระดาษคำตอบ").click()
         expect(pg.locator("#last .last")).to_be_visible(timeout=90000); shot("scan_auto")
-        expect(pg.locator("#last")).to_contain_text("40213")
+        expect(pg.locator("#last")).to_contain_text("40213"); expect(pg.locator("#last")).to_contain_text("ม.2/3")
         got1 = pg.locator("#last .badge").inner_text(); assert int(got1) == truth["s1"], (got1, truth)
         # ภาพเดิมยังอยู่หน้ากล้อง → ต้องไม่บันทึกซ้ำ
         time.sleep(3); expect(pg.locator("#count")).to_have_text("สแกนแล้ว 1 แผ่น")
         # เลือกรูปจากเครื่อง (มีข้อ 6 ฝน 2 ช่อง)
         pg.set_input_files("#file", "/tmp/photo2.jpg")
-        expect(pg.locator("#last")).to_contain_text("51234", timeout=30000)
+        expect(pg.locator("#last")).to_contain_text("51234", timeout=30000); expect(pg.locator("#last")).to_contain_text("ม.2/12")
         expect(pg.locator("#count")).to_have_text("สแกนแล้ว 2 แผ่น"); shot("scan_file")
         # อัปโหลดรูปเดิมซ้ำ → ถามแทนที่
         pg.set_input_files("#file", "/tmp/photo2.jpg")
@@ -95,10 +95,15 @@ try:
         expect(pg.get_by_text("คิดคะแนนใหม่ 2 คน")).to_be_visible()
         # สรุป + ส่งออก
         pg.goto(exam_url + "/summary")
-        expect(pg.get_by_text("กระจายคะแนน")).to_be_visible(); shot("summary")
+        expect(pg.get_by_text("กระจายคะแนน")).to_be_visible(); expect(pg.get_by_text("แยกตามห้อง")).to_be_visible(); shot("summary")
         with pg.expect_download() as d: pg.get_by_role("button", name=re.compile("ส่งออกคะแนน")).click()
         csv = open(d.value.path(), encoding="utf-8-sig").read().splitlines()
-        assert csv[0].startswith('"รหัสนักเรียน"') and len(csv) == 3, csv[:2]
+        assert csv[0].startswith('"รหัสนักเรียน","ห้อง"') and len(csv) == 3, csv[:2]
+        assert any('"ม.2/12"' in r for r in csv[1:]) and any('"ม.2/3"' in r for r in csv[1:]), csv
+        # หน้าการสอบแยกกลุ่มตามห้อง · สมุดคะแนนมี 2 ห้อง
+        pg.goto(exam_url); expect(pg.locator(".room-head")).to_have_count(2); shot("exam_rooms")
+        pg.goto(URL + "#/classes"); expect(pg.locator(".item b", has_text="ม.2/12")).to_be_visible(timeout=15000)
+        expect(pg.locator(".item b", has_text="ม.2/3")).to_be_visible(); shot("classes_rooms")
         # การสอบที่ 2 (คนละวิชา) → สแกนกระดาษคณิตในวิชาวิทย์ ต้องเตือน
         pg.goto(URL + "#/new")
         pg.fill("#subject", "วิทยาศาสตร์"); pg.fill("#class_name", "ม.2/1"); pg.fill("#name", "กลางภาค")

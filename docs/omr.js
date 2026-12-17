@@ -21,17 +21,18 @@
         numQuestions: 60, numChoices: 4, idDigits: 5, examSets: ['A', 'B', 'C', 'D'],
         questionsPerColumn: 20, width: 1240, height: 1754, markerSize: 50, markerMargin: 40,
         bubbleRadius: 13, choiceSpacing: 40, rowSpacing: 38, idTop: 260, idLeft: 130,
-        idColSpacing: 42, idRowSpacing: 34, questionsTop: 700,
+        idColSpacing: 42, idRowSpacing: 34, questionsTop: 700, rooms: false,
       }, o);
       if (this.numChoices < 2 || this.numChoices > 6) throw new Error('จำนวนตัวเลือกต้อง 2-6');
       this._cache = null;
     }
-    static auto(n, choices = 4, sets = 1, idDigits = 5) {
+    /* rooms = วงฝน ชั้น (ม.1-6) + ห้อง 2 หลัก ระหว่างรหัสนักเรียนกับชุดข้อสอบ */
+    static auto(n, choices = 4, sets = 1, idDigits = 5, rooms = true) {
       if (n < 1 || n > 100) throw new Error('จำนวนข้อต้องอยู่ระหว่าง 1-100');
       const cols = Math.ceil(n / 25);
       return new SheetLayout({
         numQuestions: n, numChoices: choices, idDigits,
-        examSets: sets > 1 ? 'ABCD'.slice(0, sets).split('') : [],
+        examSets: sets > 1 ? 'ABCD'.slice(0, sets).split('') : [], rooms,
         questionsPerColumn: Math.ceil(n / cols),
       });
     }
@@ -73,11 +74,18 @@
       const x = this.idLeft + Math.max(this.idDigits, 1) * this.idColSpacing + 140;
       return this.examSets.map((_, i) => [x, Math.floor(this.idTop + i * this.idRowSpacing * 1.5)]);
     }
+    /** [[ชั้น 1-6], [ห้องหลักสิบ 0-9], [ห้องหลักหน่วย 0-9]] */
+    get roomBubbles() {
+      if (!this.rooms) return [];
+      const x0 = this.idLeft + this.idDigits * this.idColSpacing + 10;
+      const col = (x, n) => Array.from({ length: n }, (_, k) => [x, this.idTop + k * this.idRowSpacing]);
+      return [col(x0, 6), col(x0 + this.idColSpacing, 10), col(x0 + 2 * this.idColSpacing, 10)];
+    }
     allBubbles() {
-      return [...this.questionBubbles.flat(), ...this.idBubbles.flat(), ...this.setBubbles];
+      return [...this.questionBubbles.flat(), ...this.idBubbles.flat(), ...this.setBubbles, ...this.roomBubbles.flat()];
     }
     key() {
-      return [this.numQuestions, this.numChoices, this.idDigits, this.examSets.join(''), this.questionsPerColumn].join('/');
+      return [this.numQuestions, this.numChoices, this.idDigits, this.examSets.join(''), this.questionsPerColumn, this.rooms ? 'R' : ''].join('/');
     }
   }
 
@@ -125,6 +133,12 @@
       const idb = L.idBubbles;
       if (!plain) text(img, 'STUDENT ID', idb[0][0][0] - r, L.idTop - 30);
       idb.forEach(col => col.forEach((p, n) => { circle(p); text(img, String(n), p[0], p[1], 0.38, 1, true); }));
+    }
+    if (L.rooms) {
+      const rb = L.roomBubbles;
+      if (!plain) { text(img, 'CLASS', rb[0][0][0] - 22, L.idTop - 30, 0.4); text(img, 'ROOM', rb[1][0][0] - 4, L.idTop - 30, 0.4); }
+      rb[0].forEach((p, k) => { circle(p); text(img, String(k + 1), p[0], p[1], 0.38, 1, true); });
+      rb.slice(1).forEach(col => col.forEach((p, k) => { circle(p); text(img, String(k), p[0], p[1], 0.38, 1, true); }));
     }
     if (L.examSets.length) {
       const sb = L.setBubbles;
@@ -294,10 +308,22 @@
     }
     let examSet = null, setOk = true;
     if (L.examSets.length) {
-      const r = classify(dark.slice(off));
+      const r = classify(dark.slice(off, off + L.examSets.length));
       if (r.status === 'ok') examSet = L.examSets[r.choice]; else setOk = false;
     }
-    return { studentId: digits, idOk, examSet, setOk, answers };
+    off += L.examSets.length;
+    // ชั้น/ห้อง: ไม่ฝนเลย = null (กระดาษรุ่นเก่า/ไม่ระบุ) · ฝนไม่ครบหรือไม่ชัด = roomOk false
+    let room = null, roomOk = true;
+    if (L.rooms) {
+      const g = classify(dark.slice(off, off + 6)), t = classify(dark.slice(off + 6, off + 16)), u = classify(dark.slice(off + 16, off + 26));
+      const st = [g, t, u].map(r => r.status);
+      if (!st.every(x => x === 'blank')) {
+        const tens = t.status === 'ok' ? t.choice : t.status === 'blank' ? 0 : null;
+        if (g.status === 'ok' && u.status === 'ok' && tens !== null && tens * 10 + u.choice > 0) room = `ม.${g.choice + 1}/${tens * 10 + u.choice}`;
+        else { roomOk = false; room = `ม.${g.status === 'ok' ? g.choice + 1 : '?'}/${tens === null ? '?' : tens || ''}${u.status === 'ok' ? u.choice : '?'}`; }
+      }
+    }
+    return { studentId: digits, idOk, examSet, setOk, room, roomOk, answers };
   }
 
   /** อ่านรหัสการสอบจากภาพที่ warp แล้ว → เลข 0-65535 หรือ null (กระดาษรุ่นเก่า/อ่านไม่ได้) */

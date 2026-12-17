@@ -16,7 +16,8 @@ def _mark(img, center, r, rng, tone=None):
 
 
 def fill_sheet(sheet: np.ndarray, layout: SheetLayout, answers, student_id: str = "",
-               exam_set: int | None = None, rng=None, faint: dict[int, int] | None = None):
+               exam_set: int | None = None, rng=None, faint: dict[int, int] | None = None,
+               room: tuple[int, int] | None = None):
     """answers[q] = int | list[int] | None ; faint = {ข้อ: ตัวเลือกที่มีรอยลบจาง ๆ}"""
     rng = rng or np.random.default_rng(0)
     img = sheet.copy()
@@ -31,6 +32,9 @@ def fill_sheet(sheet: np.ndarray, layout: SheetLayout, answers, student_id: str 
         _mark(img, layout.id_bubbles[d][int(ch)], r, rng)
     if exam_set is not None:
         _mark(img, layout.set_bubbles[exam_set], r, rng)
+    if room is not None:                      # (ชั้น 1-6, ห้อง 1-99)
+        g, n = room; rb = layout.room_bubbles
+        _mark(img, rb[0][g - 1], r, rng); _mark(img, rb[1][n // 10], r, rng); _mark(img, rb[2][n % 10], r, rng)
     return img
 
 

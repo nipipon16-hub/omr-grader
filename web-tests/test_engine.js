@@ -19,6 +19,7 @@ const assert = require('assert');
       if (!ok) { wrong++; errs.push(`${k.file} q${q + 1}: want ${a} got ${got.status}/${got.choice} ${got.darkness}`); }
     });
     if (r.studentId !== k.sid) { wrong++; errs.push(`${k.file} id ${r.studentId} != ${k.sid}`); }
+    if (r.room !== k.room || !r.roomOk) { wrong++; errs.push(`${k.file} room ${r.room} != ${k.room}`); }
     if (r.code !== k.code) { wrong++; errs.push(`${k.file} code ${r.code} != ${k.code}`); }
     if (k.set && r.examSet !== k.set) { wrong++; errs.push(`${k.file} set ${r.examSet} != ${k.set}`); }
   }

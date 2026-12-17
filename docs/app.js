@@ -79,11 +79,23 @@
   const setNames = e => (e.num_sets > 1 ? 'ABCD'.slice(0, e.num_sets).split('') : ['A']);
   const keyOf = e => ({ sets: e.answer_key, points: e.points, dropped: e.dropped || [] });
 
+  /* ห้อง: "ม2/03", "2/3", "ม. 2 / 3" → "ม.2/3" (ข้อความอื่นคงไว้ตามเดิม) */
+  function normRoom(v) {
+    const t = String(v || '').trim(), m = t.match(/^(ม|ป)?\.?\s*(\d{1,2})\s*\/\s*(\d{1,2})$/);
+    return m ? `${m[1] === 'ป' ? 'ป' : 'ม'}.${+m[2]}/${+m[3]}` : t;
+  }
+  /* ห้องของนักเรียน: ที่ฝนบนกระดาษ (หรือครูแก้) ก่อน ถ้าไม่มีใช้ห้องของการสอบ */
+  const roomOf = (s, e) => normRoom(s.room || (e && e.class_name) || '');
   function gradeFields(exam, read, overrides, studentId) {
     const r = { ...read, studentId, idOk: read.idOk || !String(studentId).includes('?') };
     const g = G.grade(r, keyOf(exam), overrides || {});
+    const flags = [...(g.flags || [])];
+    const room = read.room && read.roomOk !== false ? read.room : '';
+    if (read.room && read.roomOk === false) flags.push(`ฝนชั้น/ห้องไม่ครบหรือไม่ชัด (${read.room})`);
+    else if (room && exam.class_name && /\d+\/\d+$/.test(normRoom(exam.class_name)) && normRoom(exam.class_name) !== room)
+      flags.push(`ฝนห้อง ${room} ไม่ตรงกับห้องของการสอบ (${exam.class_name})`);
     return { student_id: studentId, exam_set: g.examSet, score: g.score, max_score: g.maxScore, chosen: g.chosen,
-      correct: g.correct, flags: g.flags, needs_review: g.needsReview };
+      correct: g.correct, flags, needs_review: g.needsReview, room };
   }
   const reviewList = s => (s.read.answers || []).map((a, i) => i + 1)
     .filter(q => ['multiple', 'uncertain'].includes(s.read.answers[q - 1].status) && !(q in (s.overrides || {})));
@@ -337,7 +349,7 @@
       </div>
       <datalist id="dl-subj">${subjects.map(s => `<option value="${esc(s)}">`).join('')}</datalist>
       <div class="row" style="align-items:flex-end">
-        <label class="f grow">ห้อง<input type="text" id="class_name" list="dl-class" value="${esc(st.class_name || '')}" placeholder="เช่น ม.2/3" autocomplete="off"></label>
+        <label class="f grow">ห้อง<input type="text" id="class_name" list="dl-class" value="${esc(st.class_name || '')}" placeholder="เช่น ม.2/3 · เว้นว่างได้ถ้าสอบหลายห้อง" autocomplete="off"></label>
         <label class="f" style="width:38%">ภาคเรียน<input type="text" id="term" value="${esc(st.term || '')}" placeholder="เช่น 2/2569" autocomplete="off"></label>
       </div>
       <datalist id="dl-class">${classes.map(s => `<option value="${esc(s)}">`).join('')}</datalist>
@@ -409,6 +421,13 @@
   }
 
   // ------------------------------------------------------------------ รายละเอียดการสอบ
+  /* จัดกลุ่มผลตรวจตามห้อง → [[ห้อง, [subs]], ...] เรียงตามชื่อห้อง */
+  function byRoom(subs, e) {
+    const m = new Map();
+    subs.forEach(s => { const k = roomOf(s, e); if (!m.has(k)) m.set(k, []); m.get(k).push(s); });
+    return [...m.entries()].sort((a, b) => (a[0] || '\uffff').localeCompare(b[0] || '\uffff', 'th', { numeric: true }))
+      .map(([k, l]) => [k, l.sort((a, b) => String(a.student_id).localeCompare(String(b.student_id), 'th', { numeric: true }))]);
+  }
   async function viewExam(id) {
     document.body.classList.add('wide');
     const [e, subs] = await Promise.all([db.getExam(id), db.listSubs(id)]);
@@ -431,11 +450,13 @@
       </div>
       <p class="muted small">รหัสการสอบบนกระดาษ: <b>${sheetCode(e)}</b> — แอปใช้รหัสนี้แยกว่ากระดาษเป็นของการสอบไหน</p>
       <h2>นักเรียน (${subs.length})</h2>
-      <div class="list">${subs.length ? subs.map(s => `
+      ${subs.length ? byRoom(subs, e).map(([room, list], _, all) => `
+        ${all.length > 1 ? `<div class="row between room-head"><b>${esc(room || 'ไม่ระบุห้อง')}</b><span class="muted small">${list.length} คน · เฉลี่ย ${fmt(list.reduce((a, s) => a + +s.score, 0) / list.length)}</span></div>` : ''}
+        <div class="list">${list.map(s => `
         <button class="item" data-go="/sub/${s.id}">
           <div class="badge ${s.needs_review ? 'b-warn' : 'b-ok'}">${s.needs_review ? '?' : fmt(s.score)}</div>
-          <div class="t"><b>${esc(s.student_id)}</b><span>${fmt(s.score)}/${fmt(s.max_score)} · ชุด ${esc(s.exam_set)}${s.needs_review ? ' · รอตรวจ' : ''}</span></div>${I.chev}
-        </button>`).join('') : '<p class="muted">ยังไม่ได้สแกน</p>'}</div>
+          <div class="t"><b>${esc(s.student_id)}</b><span>${fmt(s.score)}/${fmt(s.max_score)} · ชุด ${esc(s.exam_set)}${all.length > 1 || !s.room ? '' : ' · ' + esc(s.room)}${s.needs_review ? ' · รอตรวจ' : ''}${(s.flags || []).some(f => f.includes('ห้อง')) ? ' · <span class="warn-txt">ตรวจห้อง</span>' : ''}</span></div>${I.chev}
+        </button>`).join('')}</div>`).join('') : '<p class="muted">ยังไม่ได้สแกน</p>'}
       <div class="grow"></div>
       <button class="link" id="del" style="color:var(--bad)">ย้ายการสอบนี้ไปถังขยะ</button>`;
     $('#edit').onclick = async () => { if (await editExamInfo(e)) render(); };
@@ -588,9 +609,15 @@
     // รหัสนักเรียน: ป้าย + ช่องเขียนตัวเลขหลักละช่อง เหนือวงฝน
     const idb = L.idBubbles;
     if (idb.length) {
-      t('รหัสนักเรียน (เขียนแล้วฝน)', idb[0][0][0] - r, 192, 21, true);
+      t(L.rooms ? 'รหัสนักเรียน' : 'รหัสนักเรียน (เขียนแล้วฝน)', idb[0][0][0] - r, 192, 21, true);
       g.lineWidth = 2;
       idb.forEach(col => { const x = col[0][0]; g.strokeRect(x - 18, 202, 36, 36); });
+    }
+    if (L.rooms) {                    // ชั้น (ม.1-6) + ห้อง 2 หลัก
+      const rb = L.roomBubbles;
+      t('ชั้น', rb[0][0][0], 192, 21, true, 'center');
+      t('ห้อง', (rb[1][0][0] + rb[2][0][0]) / 2, 192, 21, true, 'center');
+      g.lineWidth = 2; rb.forEach(col => g.strokeRect(col[0][0] - 18, 202, 36, 36));
     }
     if (L.examSets.length) { t('ชุด', L.setBubbles[0][0], 192, 21, true, 'center'); g.lineWidth = 2; g.strokeRect(L.setBubbles[0][0] - 18, 202, 36, 36); }
     const qb = L.questionBubbles;
@@ -602,9 +629,11 @@
     const X0 = 640, X1 = 1140;
     field('ชื่อ-สกุล', '', X0, X1, 395);
     field('เลขที่', '', X0, 860, 465); field('ชั้น', '', 885, X1, 465);
-    g.lineWidth = 1.5; g.strokeRect(X0, 505, X1 - X0, 140);
-    t('คำแนะนำ', X0 + 16, 540, 22, true);
-    ['• ใช้ดินสอ 2B ฝนให้เต็มวงและเข้ม', '• ฝนรหัสนักเรียนให้ครบทุกหลัก', '• ถ้าจะแก้ ให้ลบให้สะอาด ห้ามขีดฆ่า'].forEach((s, i) => t(s, X0 + 16, 572 + i * 28, 21, false));
+    g.lineWidth = 1.5; g.strokeRect(X0, 500, X1 - X0, 150);
+    t('คำแนะนำ', X0 + 16, 530, 22, true);
+    ['• ใช้ดินสอ 2B ฝนให้เต็มวงและเข้ม', '• ฝนรหัสนักเรียนให้ครบทุกหลัก',
+      ...(L.rooms ? ['• ฝนชั้นและห้อง เช่น ม.2/3 → ชั้น 2 ห้อง 0 3'] : []),
+      '• ถ้าจะแก้ ให้ลบให้สะอาด ห้ามขีดฆ่า'].forEach((s, i, a) => t(s, X0 + 16, 560 + i * (a.length > 3 ? 26 : 28), 20, false));
     return cvs;
   }
 
@@ -675,7 +704,7 @@
     const L = O.SheetLayout.auto(exam.num_questions, exam.num_choices, exam.num_sets);
     const r = O.readSheet(warped, L);
     const qs = r.answers.map((a, i) => (['multiple', 'uncertain'].includes(a.status) ? i + 1 : 0)).filter(Boolean);
-    return { studentId: r.studentId, idOk: r.idOk, examSet: r.examSet, setOk: r.setOk,
+    return { studentId: r.studentId, idOk: r.idOk, examSet: r.examSet, setOk: r.setOk, room: r.room, roomOk: r.roomOk,
       answers: r.answers.map(a => ({ status: a.status, choice: a.choice })), crops: cropRows(O, warped, L, qs) };
   }
   // warp ใช้แค่มุม 4 จุด + แถบบอกทิศ ซึ่งเหมือนกันทุก layout → อ่านรหัสการสอบได้ก่อนรู้ว่าเป็นการสอบไหน
@@ -781,7 +810,7 @@
       const cls = row.needs_review ? 'b-warn' : 'b-ok';
       if (ex && (!exam || ex.id !== exam.id)) note = (note ? note + ' · ' : '') + (ex.subject || ex.name) + (ex.class_name ? ' ' + ex.class_name : '');
       $('#last').innerHTML = `<button class="last" data-go="/sub/${row.id}"><div class="badge ${cls}">${fmt(row.score)}</div>
-        <div class="col" style="gap:0;flex:1"><b>รหัส ${esc(row.student_id)}${note ? ' · ' + note : ''}</b>
+        <div class="col" style="gap:0;flex:1"><b>รหัส ${esc(row.student_id)}${row.room ? ' · ' + esc(row.room) : ''}${note ? ' · ' + note : ''}</b>
         <span class="small" style="color:${row.needs_review ? '#FCD34D' : '#D1D5DB'}">${fmt(row.score)}/${fmt(row.max_score)}${row.needs_review ? ' · มีข้อให้ครูดู' : ''}</span></div>
         <b class="small">ดู ›</b></button>`;
     };
@@ -875,7 +904,7 @@
     const ov = s.overrides || {};
     $app.innerHTML = `${topbar('ผลตรวจ', `/exam/${e.id}`)}
       <div class="card score">
-        <span class="muted">รหัส ${esc(s.student_id)} · ชุด ${esc(s.exam_set)}</span>
+        <span class="muted">รหัส ${esc(s.student_id)} · ชุด ${esc(s.exam_set)} · ห้อง ${esc(roomOf(s, e) || 'ไม่ระบุ')}${!s.room && roomOf(s, e) ? ' (ตามการสอบ)' : ''}</span>
         <div class="row" style="gap:6px;align-items:baseline"><span class="big" style="color:${s.needs_review ? 'var(--warn)' : 'var(--ok)'}">${fmt(s.score)}</span>
           <span style="font-size:28px;font-weight:600;color:var(--muted)">/${fmt(s.max_score)}</span></div>
         <b style="color:var(--muted)">${s.max_score ? Math.round((100 * s.score) / s.max_score) : 0}%</b>
@@ -883,6 +912,7 @@
       ${rq.length ? `<button class="review-banner" data-go="/sub/${s.id}/review"><div class="q">?</div>
         <div class="col" style="gap:0;flex:1"><b>มี ${rq.length} ข้อให้ครูช่วยดู</b><span class="small">ข้อ ${rq.join(', ')}</span></div><b>ดู ›</b></button>` : ''}
       ${s.student_id.includes('?') ? `<div class="err">รหัสนักเรียนอ่านไม่ครบ — กด "แก้รหัสนักเรียน" ด้านล่าง</div>` : ''}
+      ${(s.flags || []).filter(f => f.includes('ห้อง')).map(f => `<div class="err">${esc(f)} — กด "แก้ห้อง" ด้านล่าง</div>`).join('')}
       <div class="card">
         <div class="legend"><span><i class="c-ok"></i>ถูก</span><span><i class="c-bad"></i>ผิด</span><span><i class="c-warn"></i>ต้องดู</span></div>
         <div class="grid">${s.correct.map((ok, q) => {
@@ -892,7 +922,19 @@
       </div>
       <div class="grow"></div>
       <button class="btn" data-go="/exam/${e.id}/scan">สแกนคนถัดไป</button>
-      <div class="row"><button class="btn secondary" id="sid">แก้รหัสนักเรียน</button><button class="btn danger" id="del">ลบ</button></div>`;
+      <div class="row"><button class="btn secondary" id="sid">แก้รหัสนักเรียน</button><button class="btn secondary" id="room">แก้ห้อง</button><button class="btn danger" id="del">ลบ</button></div>`;
+    $('#room').onclick = async () => {
+      const v = await modal(`<h2>แก้ห้อง</h2><p class="muted small">เช่น ม.2/3 · เว้นว่าง = ใช้ห้องของการสอบ${e.class_name ? ' (' + esc(e.class_name) + ')' : ''}</p>
+        <input type="text" id="v" value="${esc(s.room || '')}" placeholder="ม.2/3">
+        <button class="btn" id="okb">บันทึก</button><button class="btn secondary" data-v="">ยกเลิก</button>`,
+        (m, done) => { const i = m.querySelector('#v'); i.focus(); m.querySelector('#okb').onclick = () => done('=' + i.value); });
+      if (!v) return;
+      const room = normRoom(v.slice(1));
+      if (room.length > 30) return toast('ชื่อห้องยาวเกินไป');
+      const read = { ...s.read, room: room || null, roomOk: true };
+      try { await db.updateSub(s.id, { read, ...gradeFields(e, read, s.overrides, s.student_id) }); toast('แก้ห้องแล้ว'); render(); }
+      catch (err) { toast(err.message); }
+    };
     $('#sid').onclick = async () => {
       const v = await modal(`<h2>แก้รหัสนักเรียน</h2><input type="text" inputmode="numeric" id="v" value="${esc(s.student_id.replace(/-.*$/, '').replace(/\?/g, ''))}">
         <button class="btn" id="okb">บันทึก</button><button class="btn secondary" data-v="">ยกเลิก</button>`,
@@ -963,6 +1005,10 @@
         <div class="stat"><span class="muted small">ต่ำสุด</span><b style="color:var(--bad)">${fmt(S.min)}</b></div>
       </div>
       <p class="muted small">${S.count} คน · คะแนนเต็ม ${fmt(S.maxScore)} · มัธยฐาน ${fmt(S.median)} · SD ${fmt(S.sd)}</p>
+      ${(() => { const R = byRoom(subs, e); return R.length > 1 ? `<div class="card"><b>แยกตามห้อง</b>
+        <table class="t"><tr><th>ห้อง</th><th>คน</th><th>เฉลี่ย</th><th>สูงสุด</th><th>ต่ำสุด</th><th>%</th></tr>
+        ${R.map(([room, l]) => { const sc = l.map(s => +s.score), m = sc.reduce((a, b) => a + b, 0) / sc.length;
+          return `<tr><td><b>${esc(room || 'ไม่ระบุห้อง')}</b></td><td>${l.length}</td><td>${fmt(m)}</td><td>${fmt(Math.max(...sc))}</td><td>${fmt(Math.min(...sc))}</td><td>${S.maxScore ? fmt((100 * m) / S.maxScore) : '–'}</td></tr>`; }).join('')}</table></div>` : ''; })()}
       <div class="card"><b>กระจายคะแนน</b>
         <div class="hist">${counts.map(c => `<div><span>${c}</span><i style="height:${Math.round((c / top) * 90)}px"></i></div>`).join('')}</div>
         <div class="row between small muted"><span>0</span><span>คะแนน</span><span>${fmt(max)}</span></div></div>
@@ -984,8 +1030,8 @@
     };
     const safe = examLabel(e).replace(/[^\p{L}\p{N}_-]+/gu, '_');
     $('#csv').onclick = () => dl(`${safe}_คะแนน.csv`, [
-      ['รหัสนักเรียน', 'ชุด', 'คะแนน', 'เต็ม', 'ร้อยละ', 'หมายเหตุ', ...Array.from({ length: e.num_questions }, (_, q) => `ข้อ${q + 1}`)],
-      ...subs.map(s => [s.student_id, s.exam_set, s.score, s.max_score, s.max_score ? Math.round((1000 * s.score) / s.max_score) / 10 : 0,
+      ['รหัสนักเรียน', 'ห้อง', 'ชุด', 'คะแนน', 'เต็ม', 'ร้อยละ', 'หมายเหตุ', ...Array.from({ length: e.num_questions }, (_, q) => `ข้อ${q + 1}`)],
+      ...byRoom(subs, e).flatMap(([, l]) => l).map(s => [s.student_id, roomOf(s, e), s.exam_set, s.score, s.max_score, s.max_score ? Math.round((1000 * s.score) / s.max_score) / 10 : 0,
         (s.flags || []).join('; '), ...s.chosen.map((c, q) => label(c) + (s.correct[q] ? '' : ' ✗'))])]);
     $('#xlsx').onclick = async () => {
       const b = $('#xlsx'); b.disabled = true;
@@ -1022,9 +1068,11 @@
     const res = subs.map(s => ({ score: +s.score, maxScore: +s.max_score, chosen: s.chosen, correct: s.correct }));
     const S = G.summarize(res) || { count: 0, maxScore: '', mean: 0, sd: 0, median: '', min: '', max: '' };
     const items = G.itemAnalysis(res, e.num_choices);
+    const R = byRoom(subs, e); subs = R.flatMap(([, l]) => l);
+    const pct = (a, b) => (b ? Math.round((1000 * a) / b) / 10 : 0);
     return [
-      { name: 'คะแนน', rows: [['รหัสนักเรียน', 'ชุด', 'คะแนน', 'เต็ม', 'ร้อยละ', 'ต้องตรวจ'],
-        ...subs.map(s => [s.student_id, s.exam_set, +s.score, +s.max_score, s.max_score ? Math.round((1000 * s.score) / s.max_score) / 10 : 0, (s.flags || []).join('; ')])] },
+      { name: 'คะแนน', rows: [['รหัสนักเรียน', 'ห้อง', 'ชุด', 'คะแนน', 'เต็ม', 'ร้อยละ', 'ต้องตรวจ'],
+        ...subs.map(s => [s.student_id, roomOf(s, e), s.exam_set, +s.score, +s.max_score, s.max_score ? Math.round((1000 * s.score) / s.max_score) / 10 : 0, (s.flags || []).join('; ')])] },
       { name: 'คำตอบรายข้อ', rows: [['รหัสนักเรียน', ...Array.from({ length: e.num_questions }, (_, q) => `ข้อ ${q + 1}`)],
         ...subs.map(s => [s.student_id, ...s.chosen.map((c, q) => label(c) + (s.correct[q] ? '' : ' ✗'))])] },
       { name: 'วิเคราะห์ข้อสอบ', rows: [['ข้อ', 'ความยาก p', 'อำนาจจำแนก r', ...Array.from({ length: e.num_choices }, (_, c) => 'เลือก ' + THAI[c]), 'ว่าง', 'ผลวิเคราะห์'],
@@ -1032,39 +1080,56 @@
       { name: 'สรุป', freeze: false, rows: [['รายการ', 'ค่า'], ['วิชา', e.subject || ''], ['รหัสวิชา', e.subject_code || ''], ['ห้อง', e.class_name || ''],
         ['ภาคเรียน', e.term || ''], ['การสอบ', e.name], ['จำนวนคน', S.count], ['คะแนนเต็ม', S.maxScore], ['ค่าเฉลี่ย', Math.round(S.mean * 100) / 100],
         ['ส่วนเบี่ยงเบนมาตรฐาน', Math.round(S.sd * 100) / 100], ['มัธยฐาน', S.median], ['ต่ำสุด', S.min], ['สูงสุด', S.max]] },
+      ...(R.length > 1 ? [{ name: 'สรุปรายห้อง', rows: [['ห้อง', 'จำนวนคน', 'เฉลี่ย', 'สูงสุด', 'ต่ำสุด', 'ร้อยละเฉลี่ย'],
+        ...R.map(([room, l]) => { const sc = l.map(s => +s.score), m = sc.reduce((a, b) => a + b, 0) / sc.length;
+          return [room || 'ไม่ระบุห้อง', l.length, Math.round(m * 100) / 100, Math.max(...sc), Math.min(...sc), pct(m, +l[0].max_score)]; })] }] : []),
     ];
   }
 
   // ------------------------------------------------------------------ สมุดคะแนนรายห้อง
   const classKey = (c, t) => encodeURIComponent(JSON.stringify([c || '', t || '']));
+  /* สมุดคะแนน: จัดกลุ่มตาม (ห้องของนักเรียน, ภาคเรียน) — การสอบเดียวที่มีหลายห้องจะไปอยู่ทุกห้องที่มีคนฝน */
+  async function roomGroups() {
+    const exams = await db.listExams();
+    const subs = exams.length ? await db.listSubsFor(exams.map(e => e.id)) : [];
+    const byExam = new Map(exams.map(e => [e.id, []])); subs.forEach(s => byExam.has(s.exam_id) && byExam.get(s.exam_id).push(s));
+    const groups = {};
+    const add = (room, e, s) => { const k = classKey(room, e.term);
+      const g = groups[k] = groups[k] || { c: room, t: e.term || '', exams: new Map(), subs: [] };
+      if (!g.exams.has(e.id)) g.exams.set(e.id, e); if (s) g.subs.push(s); };
+    exams.forEach(e => { const l = byExam.get(e.id);
+      if (!l.length) add(normRoom(e.class_name), e); else l.forEach(s => add(roomOf(s, e), e, s)); });
+    exams.forEach(e => { e._n = byExam.get(e.id).length; });       // จำนวนผลตรวจทั้งหมดของการสอบ (ทุกห้อง)
+    Object.values(groups).forEach(g => { g.exams = [...g.exams.values()]; });
+    return groups;
+  }
   async function viewClasses() {
     document.body.classList.add('wide');
-    const exams = await db.listExams();
-    const groups = {};
-    exams.forEach(e => { const k = classKey(e.class_name, e.term); (groups[k] = groups[k] || { c: e.class_name || '', t: e.term || '', exams: [] }).exams.push(e); });
-    const list = Object.entries(groups).sort((a, b) => (b[1].t || '').localeCompare(a[1].t || '') || a[1].c.localeCompare(b[1].c, 'th'));
+    const groups = await roomGroups();
+    const list = Object.entries(groups).sort((a, b) => (b[1].t || '').localeCompare(a[1].t || '') || (a[1].c || '\uffff').localeCompare(b[1].c || '\uffff', 'th', { numeric: true }));
     const terms = [...new Set(list.map(([, g]) => g.t))];
     $app.innerHTML = `${topbar('สมุดคะแนนรายห้อง', '/home')}
-      <p class="muted">รวมคะแนนทุกการสอบของห้องเดียวกัน (ห้อง + ภาคเรียน) เป็นตารางเดียว ส่งออกเป็น Excel ได้</p>
+      <p class="muted">รวมคะแนนทุกการสอบของห้องเดียวกันเป็นตารางเดียว — แยกห้องจากที่นักเรียนฝน "ชั้น/ห้อง" บนกระดาษ (ถ้าไม่ได้ฝนใช้ห้องของการสอบ)</p>
       ${list.length ? terms.map(t => `<h2>${t ? 'ภาคเรียน ' + esc(t) : 'ไม่ระบุภาคเรียน'}</h2>
         <div class="list grid2">${list.filter(([, g]) => g.t === t).map(([k, g]) => `
           <button class="item" data-go="/class/${k}">
             <div class="badge b-blue">${g.exams.length}</div>
-            <div class="t"><b>${esc(g.c || 'ไม่ระบุห้อง')}</b><span>${esc([...new Set(g.exams.map(e => e.subject || e.name))].join(', '))}</span></div>${I.chev}
+            <div class="t"><b>${esc(g.c || 'ไม่ระบุห้อง')}</b><span>${new Set(g.subs.map(s => s.student_id)).size} คน · ${esc([...new Set(g.exams.map(e => e.subject || e.name))].join(', '))}</span></div>${I.chev}
           </button>`).join('')}</div>`).join('')
-        : '<div class="card"><p class="muted">ยังไม่มีการสอบ — ใส่ "ห้อง" และ "ภาคเรียน" ตอนสร้างการสอบ แล้วสมุดคะแนนจะรวมให้เอง</p></div>'}`;
+        : '<div class="card"><p class="muted">ยังไม่มีการสอบ — ใส่ "ภาคเรียน" ตอนสร้างการสอบ และให้นักเรียนฝนชั้น/ห้อง แล้วสมุดคะแนนจะรวมให้เอง</p></div>'}`;
   }
 
   async function viewClass(key) {
     document.body.classList.add('wide');
     const [c, t] = JSON.parse(decodeURIComponent(key));
-    const exams = (await db.listExams()).filter(e => (e.class_name || '') === c && (e.term || '') === t)
-      .sort((a, b) => (a.subject || '').localeCompare(b.subject || '', 'th') || a.created_at.localeCompare(b.created_at));
-    if (!exams.length) return go('/classes');
-    const subs = await db.listSubsFor(exams.map(e => e.id));
-    const ids = [...new Set(subs.map(s => s.student_id))].sort();
+    const g = (await roomGroups())[classKey(c, t)];
+    if (!g) return go('/classes');
+    const exams = g.exams.sort((a, b) => (a.subject || '').localeCompare(b.subject || '', 'th') || a.created_at.localeCompare(b.created_at));
+    const subs = g.subs;
+    const ids = [...new Set(subs.map(s => s.student_id))].sort((a, b) => String(a).localeCompare(String(b), 'th', { numeric: true }));
     const cell = {}; subs.forEach(s => { cell[s.student_id + '|' + s.exam_id] = s; });
-    const maxTotal = exams.reduce((a, e) => a + (subs.find(s => s.exam_id === e.id) ? +subs.find(s => s.exam_id === e.id).max_score : e.num_questions), 0);
+    const maxOf = e => { const s = subs.find(x => x.exam_id === e.id); return s ? +s.max_score : e.num_questions; };
+    const maxTotal = exams.reduce((a, e) => a + maxOf(e), 0);
     const rows = ids.map(sid => {
       const sc = exams.map(e => cell[sid + '|' + e.id]);
       const total = sc.reduce((a, s) => a + (s ? +s.score : 0), 0);
@@ -1072,6 +1137,8 @@
     });
     const head = e => `${e.subject || e.name}${e.subject ? '<br><span class="muted small">' + esc(e.name) + '</span>' : ''}`;
     const title = `${c || 'ไม่ระบุห้อง'}${t ? ' · ' + t : ''}`;
+    // ลบทั้งห้อง: ย้ายเฉพาะการสอบที่เป็นของห้องนี้ห้องเดียว (การสอบที่มีหลายห้องเก็บไว้)
+    const own = exams.filter(e => e._n === subs.filter(x => x.exam_id === e.id).length);
     $app.innerHTML = `${topbar('สมุดคะแนน ' + title, '/classes')}
       <div class="stats">
         <div class="stat"><span class="muted small">นักเรียน</span><b>${ids.length}</b></div>
@@ -1087,7 +1154,7 @@
       <p class="muted small">– = ยังไม่ได้สแกน · ตัวเลขสีส้ม = มีข้อรอครูตรวจ · แตะคะแนนเพื่อดูกระดาษคำตอบ</p>
       <div class="row wrap">
         <button class="btn green" id="xlsx" style="flex:1">${I.down} ส่งออก Excel</button>
-        <button class="btn danger" id="del" style="flex:1">ย้ายทั้งห้องไปถังขยะ</button>
+        ${own.length ? '<button class="btn danger" id="del" style="flex:1">ย้ายทั้งห้องไปถังขยะ</button>' : ''}
       </div>`;
     $('#xlsx').onclick = async () => {
       const b = $('#xlsx'); b.disabled = true;
@@ -1095,15 +1162,17 @@
         await downloadXlsx(`สมุดคะแนน_${safeName(title)}.xlsx`, [
           { name: 'สมุดคะแนน', rows: [['รหัสนักเรียน', ...exams.map(e => [e.subject, e.name].filter(Boolean).join(' - ')), 'รวม', 'ร้อยละ'],
             ...rows.map(r => [r.sid, ...r.sc.map(s => (s ? +s.score : '')), r.total, r.pct]),
-            ['คะแนนเต็ม', ...exams.map(e => { const s = subs.find(x => x.exam_id === e.id); return s ? +s.max_score : e.num_questions; }), maxTotal, 100]] },
+            ['คะแนนเต็ม', ...exams.map(maxOf), maxTotal, 100]] },
           ...exams.map(e => ({ ...examSheets(e, subs.filter(s => s.exam_id === e.id))[0], name: safeName(e.subject || e.name).slice(0, 28) + '-' + (e.sheet_code ?? e.id) })),
         ]);
         toast('ดาวน์โหลดไฟล์ Excel แล้ว');
       } catch (err) { toast(err.message); } finally { b.disabled = false; }
     };
-    $('#del').onclick = async () => {
-      if (!(await confirmBox(`ย้ายห้อง ${title} ไปถังขยะ?`, `การสอบ ${exams.length} รายการและผลตรวจทั้งหมดของห้องนี้จะอยู่ในถังขยะ กู้คืนได้ภายใน 30 วัน`, 'ย้ายไปถังขยะ', true))) return;
-      const n = await db.trashWhere({ class_name: c, term: t }); toast(`ย้าย ${n} การสอบไปถังขยะแล้ว`); go('/classes');
+    if (own.length) $('#del').onclick = async () => {
+      const mixed = exams.length - own.length;
+      if (!(await confirmBox(`ย้ายห้อง ${title} ไปถังขยะ?`, `การสอบ ${own.length} รายการของห้องนี้และผลตรวจจะอยู่ในถังขยะ กู้คืนได้ภายใน 30 วัน${mixed ? ` (การสอบที่มีหลายห้อง ${mixed} รายการจะไม่ถูกย้าย)` : ''}`, 'ย้ายไปถังขยะ', true))) return;
+      for (const e of own) await db.trashExam(e.id);
+      toast(`ย้าย ${own.length} การสอบไปถังขยะแล้ว`); go('/classes');
     };
   }
 

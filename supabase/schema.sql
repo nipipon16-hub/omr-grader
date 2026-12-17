@@ -202,3 +202,6 @@ language sql stable security definer set search_path = public as $$
 $$;
 revoke all on function public.admin_teacher_stats() from public, anon;
 grant execute on function public.admin_teacher_stats() to authenticated;
+
+-- ===== v4: ห้องที่นักเรียนฝนบนกระดาษ (ชั้น ม.1-6 + ห้อง 1-99) =====
+alter table public.submissions add column if not exists room text not null default '';

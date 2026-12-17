@@ -113,7 +113,8 @@ def read_sheet(warped: np.ndarray, layout: SheetLayout,
     nq, nc = layout.num_questions, layout.num_choices
     q_dark = dark[:nq * nc].reshape(nq, nc)
     id_dark = dark[nq * nc:nq * nc + layout.id_digits * 10].reshape(layout.id_digits, 10)
-    set_dark = dark[nq * nc + layout.id_digits * 10:]
+    s0 = nq * nc + layout.id_digits * 10
+    set_dark = dark[s0:s0 + len(layout.exam_sets)]
 
     answers = [classify(row, t) for row in q_dark]
 

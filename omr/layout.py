@@ -34,6 +34,7 @@ class SheetLayout:
     id_col_spacing: int = 42
     id_row_spacing: int = 34
     questions_top: int = 700
+    rooms: bool = False          # วงฝน ชั้น ม.1-6 + ห้อง 2 หลัก
 
     def __post_init__(self):
         if not 2 <= self.num_choices <= 6:
@@ -102,22 +103,31 @@ class SheetLayout:
         return [(x, int(self.id_top + i * self.id_row_spacing * 1.5))
                 for i in range(len(self.exam_sets))]
 
+    @property
+    def room_bubbles(self) -> list[list[Point]]:
+        if not self.rooms:
+            return []
+        x0 = self.id_left + self.id_digits * self.id_col_spacing + 10
+        col = lambda x, n: [(x, self.id_top + k * self.id_row_spacing) for k in range(n)]
+        return [col(x0, 6), col(x0 + self.id_col_spacing, 10), col(x0 + 2 * self.id_col_spacing, 10)]
+
     def all_bubbles(self) -> list[Point]:
         pts = [p for row in self.question_bubbles for p in row]
         pts += [p for col in self.id_bubbles for p in col]
         pts += list(self.set_bubbles)
+        pts += [p for col in self.room_bubbles for p in col]
         return pts
 
     @classmethod
     def auto(cls, num_questions: int, num_choices: int = 4, num_sets: int = 1,
-             id_digits: int = 5) -> "SheetLayout":
+             id_digits: int = 5, rooms: bool = True) -> "SheetLayout":
         """สร้าง layout จากจำนวนข้อ (สูงสุด 100 ข้อ) — ผลลัพธ์คงที่ ใช้ได้ทั้งตอนพิมพ์และตอนสแกน"""
         if not 1 <= num_questions <= 100:
             raise ValueError("จำนวนข้อต้องอยู่ระหว่าง 1-100")
         cols = math.ceil(num_questions / 25)
         sets = tuple("ABCD"[:num_sets]) if num_sets > 1 else ()
         return cls(num_questions=num_questions, num_choices=num_choices, id_digits=id_digits,
-                   exam_sets=sets, questions_per_column=math.ceil(num_questions / cols))
+                   exam_sets=sets, questions_per_column=math.ceil(num_questions / cols), rooms=rooms)
 
     def label(self, choice: int | None) -> str:
         return "" if choice is None else self.choice_labels[choice]

@@ -45,13 +45,16 @@ try:
         # สมุดคะแนน
         pg.get_by_role("button", name=re.compile("สมุดคะแนน")).click()
         expect(pg.get_by_text("ภาคเรียน 2/2569")).to_be_visible(); shot("classes")
-        pg.locator("button.item", has_text="ม.2/3").click()
+        # นักเรียนในรูปฝนห้อง ม.2/12 → แยกไปอยู่ห้อง ม.2/12 (ไม่ใช่ ม.2/3 ของการสอบ)
+        expect(pg.locator("button.item", has_text="ม.2/3")).to_contain_text("0 คน")
+        pg.locator("button.item", has_text="ม.2/12").click()
         expect(pg.locator("table.gradebook tbody tr")).to_have_count(1)
         expect(pg.locator("table.gradebook tbody")).to_contain_text("51234"); shot("gradebook")
         with pg.expect_download() as d: pg.get_by_role("button", name=re.compile("ส่งออก Excel")).click()
         d.value.save_as('/tmp/gb.xlsx'); assert d.value.suggested_filename.endswith('.xlsx'); wb = load_workbook('/tmp/gb.xlsx'); ws = wb["สมุดคะแนน"]
         assert ws.cell(1, 2).value.startswith("คณิตศาสตร์") and ws.cell(2, 1).value == "51234", [c.value for c in ws[1]]
-        assert ws.cell(2, 2).value == truth["s2"] and len(wb.sheetnames) == 3, (ws.cell(2, 2).value, wb.sheetnames)
+        assert ws.cell(2, 2).value == truth["s2"] and len(wb.sheetnames) == 2, (ws.cell(2, 2).value, wb.sheetnames)
+        assert wb.worksheets[1].cell(1, 2).value == "ห้อง" and wb.worksheets[1].cell(2, 2).value == "ม.2/12"
         # Excel รายการสอบ
         pg.goto(e1 + "/summary")
         with pg.expect_download() as d: pg.get_by_role("button", name=re.compile("ส่งออก Excel")).click()
