@@ -99,6 +99,14 @@ class SheetLayout:
     # ---------- exam set ----------
     @property
     def set_bubbles(self) -> list[Point]:
+        x = self.id_left + max(self.id_digits, 1) * self.id_col_spacing + (170 if self.rooms else 140)
+        return [(x, int(self.id_top + i * self.id_row_spacing * 1.5))
+                for i in range(len(self.exam_sets))]
+
+    @property
+    def legacy_set_bubbles(self) -> list[Point]:
+        if not self.rooms:
+            return []
         x = self.id_left + max(self.id_digits, 1) * self.id_col_spacing + 140
         return [(x, int(self.id_top + i * self.id_row_spacing * 1.5))
                 for i in range(len(self.exam_sets))]
@@ -109,13 +117,15 @@ class SheetLayout:
             return []
         x0 = self.id_left + self.id_digits * self.id_col_spacing + 10
         col = lambda x, n: [(x, self.id_top + k * self.id_row_spacing) for k in range(n)]
-        return [col(x0, 6), col(x0 + self.id_col_spacing, 10), col(x0 + 2 * self.id_col_spacing, 10)]
+        gap = self.id_col_spacing + 14
+        return [col(x0, 6), col(x0 + gap, 10), col(x0 + gap + self.id_col_spacing, 10)]
 
     def all_bubbles(self) -> list[Point]:
         pts = [p for row in self.question_bubbles for p in row]
         pts += [p for col in self.id_bubbles for p in col]
         pts += list(self.set_bubbles)
         pts += [p for col in self.room_bubbles for p in col]
+        pts += list(self.legacy_set_bubbles)
         return pts
 
     @classmethod

@@ -71,6 +71,12 @@
       return out;
     }
     get setBubbles() {
+      const x = this.idLeft + Math.max(this.idDigits, 1) * this.idColSpacing + (this.rooms ? 170 : 140);
+      return this.examSets.map((_, i) => [x, Math.floor(this.idTop + i * this.idRowSpacing * 1.5)]);
+    }
+    /* ตำแหน่งวงชุดของกระดาษรุ่นก่อนมีช่องห้อง (ใช้อ่านกระดาษที่พิมพ์ไปแล้ว) */
+    get legacySetBubbles() {
+      if (!this.rooms) return [];
       const x = this.idLeft + Math.max(this.idDigits, 1) * this.idColSpacing + 140;
       return this.examSets.map((_, i) => [x, Math.floor(this.idTop + i * this.idRowSpacing * 1.5)]);
     }
@@ -79,10 +85,11 @@
       if (!this.rooms) return [];
       const x0 = this.idLeft + this.idDigits * this.idColSpacing + 10;
       const col = (x, n) => Array.from({ length: n }, (_, k) => [x, this.idTop + k * this.idRowSpacing]);
-      return [col(x0, 6), col(x0 + this.idColSpacing, 10), col(x0 + 2 * this.idColSpacing, 10)];
+      const gap = this.idColSpacing + 14;          // ชั้นกับห้องเว้นห่างกว่าปกติ
+      return [col(x0, 6), col(x0 + gap, 10), col(x0 + gap + this.idColSpacing, 10)];
     }
     allBubbles() {
-      return [...this.questionBubbles.flat(), ...this.idBubbles.flat(), ...this.setBubbles, ...this.roomBubbles.flat()];
+      return [...this.questionBubbles.flat(), ...this.idBubbles.flat(), ...this.setBubbles, ...this.roomBubbles.flat(), ...this.legacySetBubbles];
     }
     key() {
       return [this.numQuestions, this.numChoices, this.idDigits, this.examSets.join(''), this.questionsPerColumn, this.rooms ? 'R' : ''].join('/');
@@ -310,6 +317,10 @@
     if (L.examSets.length) {
       const r = classify(dark.slice(off, off + L.examSets.length));
       if (r.status === 'ok') examSet = L.examSets[r.choice]; else setOk = false;
+      if (r.status === 'blank' && L.rooms) {          // กระดาษรุ่นเก่า: วงชุดอยู่ตำแหน่งเดิม
+        const o = off + L.examSets.length + 26, r2 = classify(dark.slice(o, o + L.examSets.length));
+        if (r2.status === 'ok') { examSet = L.examSets[r2.choice]; setOk = true; }
+      }
     }
     off += L.examSets.length;
     // ชั้น/ห้อง: ไม่ฝนเลย = null (กระดาษรุ่นเก่า/ไม่ระบุ) · ฝนไม่ครบหรือไม่ชัด = roomOk false
