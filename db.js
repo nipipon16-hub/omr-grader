@@ -6,7 +6,7 @@
   const TRASH_DAYS = 30;
   const EXAM_FIELDS = ['name', 'subject', 'subject_code', 'class_name', 'term', 'num_questions', 'num_choices', 'num_sets',
     'answer_key', 'points', 'dropped', 'sheet_code', 'created_at'];
-  const SUB_FIELDS = ['student_id', 'exam_set', 'score', 'max_score', 'chosen', 'correct', 'read', 'overrides', 'flags',
+  const SUB_FIELDS = ['student_id', 'room', 'exam_set', 'score', 'max_score', 'chosen', 'correct', 'read', 'overrides', 'flags',
     'needs_review', 'created_at', 'updated_at'];
   const pick = (o, keys) => Object.fromEntries(keys.filter(k => o[k] !== undefined).map(k => [k, o[k]]));
   const oldTrash = e => e.deleted_at && Date.now() - new Date(e.deleted_at).getTime() > TRASH_DAYS * 864e5;

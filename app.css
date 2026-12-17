@@ -184,3 +184,4 @@ table.gradebook tbody tr:nth-child(even) td { background: #FAFAFB; }
   body.wide .stats { max-width: 720px; }
 }
 @media (min-width: 1200px) { body.wide .list.grid2 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.room-head { margin: 10px 2px 4px; padding-bottom: 4px; border-bottom: 1px solid var(--line, #E5E7EB); }
