@@ -37,7 +37,15 @@ try:
             ctx.route(re.compile(pat), local(pat, base))
         for pat, base in [(r".*jspdf@4\.2\.1/dist/([^?]*)", PL + "/jspdf/dist"), (r".*pdfjs-dist@3\.11\.174/build/([^?]*)", PL + "/pdfjs-dist/build")]:
             ctx.route(re.compile(pat), local(pat, base))
-        ctx.route(re.compile(r".*(fonts\.googleapis|fonts\.gstatic|supabase-js).*"), lambda r: r.abort())
+        FS = "/home/claude/pdflibs/node_modules/@fontsource"
+        css = "".join(f"@font-face{{font-family:'{fam}';font-weight:{w};src:url(https://fonts.gstatic.com/x/{d}-{sub}-{w}-normal.woff2) format('woff2')}}"
+                      for fam, d in [("Sarabun", "sarabun"), ("IBM Plex Sans Thai", "ibm-plex-sans-thai")] for w in (400, 700) for sub in ("thai", "latin"))
+        ctx.route(re.compile(r".*fonts\.googleapis\.com/css2.*"), lambda r: r.fulfill(body=css, content_type="text/css"))
+        def gfont(route):
+            n = route.request.url.rsplit("/", 1)[1]; d = "sarabun" if n.startswith("sarabun") else "ibm-plex-sans-thai"
+            route.fulfill(path=f"{FS}/{d}/files/{n}", content_type="font/woff2", headers={"Access-Control-Allow-Origin": "*"})
+        ctx.route(re.compile(r".*fonts\.gstatic\.com/x/.*"), gfont)
+        ctx.route(re.compile(r".*supabase-js.*"), lambda r: r.abort())
         pg = ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
         shots = []; shot = lambda n: (pg.screenshot(path=f"/tmp/ros_{len(shots):02d}_{n}.png", full_page=True), shots.append(n))
         pg.goto(URL + "#/signup"); pg.fill("input[name=name]", "แอดมิน"); pg.fill("input[name=school]", "รร")
