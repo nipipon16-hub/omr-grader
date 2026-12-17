@@ -580,6 +580,7 @@
       const a5 = sheetMode === 'a5x2';
       $app.innerHTML = `${topbar('กระดาษคำตอบ', `/exam/${e.id}`)}
         <p class="muted small">${esc(examLabel(e))} · ${e.num_questions} ข้อ · รหัสการสอบ ${e.id & 0xFFFF}</p>
+        ${(db.user() || {}).logo ? '' : `<div class="demo-banner">บัญชีนี้ (${esc((db.user() || {}).email || '')}) ยังไม่มีตราโรงเรียน — <a href="#/account"><b>เพิ่มตราที่บัญชีของฉัน</b></a></div>`}
         <div class="seg" id="mode"><button data-v="a5x2" class="${a5 ? 'on' : ''}">A4 ได้ 2 ชุด (ตัดครึ่ง)</button><button data-v="a4" class="${a5 ? '' : 'on'}">A4 ชุดเดียว</button></div>
         <div id="print-area" class="${a5 ? 'two-up' : 'one-up'}">${a5
           ? `<img src="${url}" alt="กระดาษคำตอบชุดที่ 1"><img src="${url}" alt="กระดาษคำตอบชุดที่ 2">`
