@@ -102,18 +102,19 @@
 
   /* plain = true: ไม่พิมพ์หัวกระดาษ/ป้ายภาษาอังกฤษ ให้แอปวาดหัวภาษาไทย + ตราโรงเรียนทับเอง (ตำแหน่งวงกลมเหมือนเดิมทุกจุด) */
   function renderSheet(L, title = 'ANSWER SHEET', examId = null, opts = {}) {
-    const BLACK = new cv.Scalar(0), plain = !!opts.plain;
+    const BLACK = new cv.Scalar(0), plain = !!opts.plain, marksOnly = !!opts.marksOnly;
     const img = new cv.Mat(L.height, L.width, cv.CV_8UC1, new cv.Scalar(255));
     const r = L.bubbleRadius, s = L.markerSize;
     if (examId !== null && examId !== undefined) {
       const bits = encodeCode(examId), h = CODE.half;
-      text(img, 'EXAM CODE ' + codeOf(examId), CODE.x0 - h, CODE.y - 20, 0.45);
+      if (!marksOnly) text(img, 'EXAM CODE ' + codeOf(examId), CODE.x0 - h, CODE.y - 20, 0.45);
       codeCells().forEach(([x, y], i) => cv.rectangle(img, new cv.Point(x - h, y - h), new cv.Point(x + h, y + h), BLACK, bits[i] ? -1 : 1));
     }
     for (const [cx, cy] of L.markerCenters)
       cv.rectangle(img, new cv.Point(cx - s / 2, cy - s / 2), new cv.Point(cx + s / 2, cy + s / 2), BLACK, -1);
     const [bx, by, bw, bh] = L.orientationBar;
     cv.rectangle(img, new cv.Point(bx, by), new cv.Point(bx + bw, by + bh), BLACK, -1);
+    if (marksOnly) return img;          // ส่วนที่ต้องเป็นสีดำเสมอ (กล้องใช้หากระดาษ/อ่านรหัส)
     if (!plain) {
       text(img, title, L.width / 2, 125, 0.9, 2, true);
       text(img, 'Name ______________________________   Class ________   No. ______', 130, 185, 0.6);
