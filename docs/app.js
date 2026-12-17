@@ -1049,7 +1049,8 @@
         ${items.map(it => `<tr><td>${it.question}</td><td>${it.p}</td><td>${it.r}</td>${it.counts.map(c => `<td>${c}</td>`).join('')}<td>${it.quality}</td></tr>`).join('')}</table>
         <p class="muted small">p = สัดส่วนคนตอบถูก (0.2–0.8 ดี) · r = อำนาจจำแนก (≥ 0.2 ใช้ได้)</p></details>
       <div class="grow"></div>
-      <button class="btn green" id="xlsx">${I.down} ส่งออก Excel (.xlsx)</button>
+      <div class="row wrap"><button class="btn green" id="xlsx" style="flex:1">${I.down} ส่งออก Excel (.xlsx)</button>
+        <button class="btn" id="pdf" style="flex:1">${I.down} ส่งออก PDF รายห้อง</button></div>
       <button class="btn secondary" id="csv">ส่งออกคะแนนเป็น CSV</button>`;
     const dl = (name, rows) => {
       const csv = '﻿' + rows.map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
@@ -1065,6 +1066,11 @@
       const b = $('#xlsx'); b.disabled = true;
       try { await downloadXlsx(`${safe}.xlsx`, examSheets(e, subs)); toast('ดาวน์โหลดไฟล์ Excel แล้ว'); }
       catch (err) { toast(err.message); } finally { b.disabled = false; }
+    };
+    $('#pdf').onclick = async () => {
+      const b = $('#pdf'); b.disabled = true; b.textContent = 'กำลังสร้าง PDF…';
+      try { await examPdf(e, subs); toast('ดาวน์โหลด PDF แล้ว'); }
+      catch (err) { toast(err.message); } finally { b.disabled = false; b.innerHTML = `${I.down} ส่งออก PDF รายห้อง`; }
     };
   }
 
@@ -1138,13 +1144,21 @@
     const terms = [...new Set(list.map(([, g]) => g.t))];
     $app.innerHTML = `${topbar('สมุดคะแนนรายห้อง', '/home')}
       <p class="muted">รวมคะแนนทุกการสอบของห้องเดียวกันเป็นตารางเดียว — แยกห้องจากที่นักเรียนฝน "ชั้น/ห้อง" บนกระดาษ (ถ้าไม่ได้ฝนใช้ห้องของการสอบ)</p>
-      ${list.length ? terms.map(t => `<h2>${t ? 'ภาคเรียน ' + esc(t) : 'ไม่ระบุภาคเรียน'}</h2>
+      ${list.length ? terms.map(t => `<div class="row between" style="align-items:center"><h2>${t ? 'ภาคเรียน ' + esc(t) : 'ไม่ระบุภาคเรียน'}</h2>
+        <button class="btn secondary sm" data-pdf="${esc(t)}" style="width:auto">${I.down} PDF ทุกห้อง</button></div>
         <div class="list grid2">${list.filter(([, g]) => g.t === t).map(([k, g]) => `
           <button class="item" data-go="/class/${k}">
             <div class="badge b-blue">${g.exams.length}</div>
             <div class="t"><b>${esc(g.c || 'ไม่ระบุห้อง')}</b><span>${new Set(g.subs.map(s => s.student_id)).size} คน · ${esc([...new Set(g.exams.map(e => e.subject || e.name))].join(', '))}</span></div>${I.chev}
           </button>`).join('')}</div>`).join('')
         : '<div class="card"><p class="muted">ยังไม่มีการสอบ — ใส่ "ภาคเรียน" ตอนสร้างการสอบ และให้นักเรียนฝนชั้น/ห้อง แล้วสมุดคะแนนจะรวมให้เอง</p></div>'}`;
+    $app.querySelectorAll('[data-pdf]').forEach(b => (b.onclick = async () => {
+      const t = b.dataset.pdf, gs = list.filter(([, g]) => g.t === t && g.subs.length).map(([, g]) => g);
+      if (!gs.length) return toast('ยังไม่มีผลสอบในภาคเรียนนี้');
+      b.disabled = true;
+      try { await makePdfReport(`สมุดคะแนน_ทุกห้อง_${safeName(t || 'ไม่ระบุภาคเรียน')}.pdf`, gs.map(gradebookSection)); toast(`ดาวน์โหลด PDF ${gs.length} ห้องแล้ว`); }
+      catch (err) { toast(err.message); } finally { b.disabled = false; }
+    }));
   }
 
   async function viewClass(key) {
@@ -1152,19 +1166,7 @@
     const [c, t] = JSON.parse(decodeURIComponent(key));
     const g = (await roomGroups())[classKey(c, t)];
     if (!g) return go('/classes');
-    const exams = g.exams.sort((a, b) => (a.subject || '').localeCompare(b.subject || '', 'th') || a.created_at.localeCompare(b.created_at));
-    const subs = g.subs;
-    const inRoster = c ? [...ROSTER.values()].filter(x => normRoom(x.class_name) === c).map(x => x.student_id) : [];
-    const known = new Set(subs.map(s => sidKey(s.student_id)));
-    const ids = [...new Set([...subs.map(s => s.student_id), ...inRoster.filter(i => !known.has(sidKey(i)))])].sort(bySeat);
-    const cell = {}; subs.forEach(s => { cell[sidKey(s.student_id) + '|' + s.exam_id] = s; });
-    const maxOf = e => { const s = subs.find(x => x.exam_id === e.id); return s ? +s.max_score : e.num_questions; };
-    const maxTotal = exams.reduce((a, e) => a + maxOf(e), 0);
-    const rows = ids.map(sid => {
-      const sc = exams.map(e => cell[sidKey(sid) + '|' + e.id]);
-      const total = sc.reduce((a, s) => a + (s ? +s.score : 0), 0);
-      return { sid, sc, total, pct: maxTotal ? Math.round((1000 * total) / maxTotal) / 10 : 0, missing: sc.filter(s => !s).length };
-    });
+    const { exams, subs, ids, rows, maxOf, maxTotal } = gradebookData(g);
     const head = e => `${e.subject || e.name}${e.subject ? '<br><span class="muted small">' + esc(e.name) + '</span>' : ''}`;
     const title = `${c || 'ไม่ระบุห้อง'}${t ? ' · ' + t : ''}`;
     // ลบทั้งห้อง: ย้ายเฉพาะการสอบที่เป็นของห้องนี้ห้องเดียว (การสอบที่มีหลายห้องเก็บไว้)
@@ -1184,6 +1186,7 @@
       <p class="muted small">– = ยังไม่ได้สแกน · ตัวเลขสีส้ม = มีข้อรอครูตรวจ · แตะคะแนนเพื่อดูกระดาษคำตอบ</p>
       <div class="row wrap">
         <button class="btn green" id="xlsx" style="flex:1">${I.down} ส่งออก Excel</button>
+        <button class="btn" id="pdf" style="flex:1">${I.down} ส่งออก PDF</button>
         ${own.length ? '<button class="btn danger" id="del" style="flex:1">ย้ายทั้งห้องไปถังขยะ</button>' : ''}
       </div>`;
     $('#xlsx').onclick = async () => {
@@ -1197,6 +1200,11 @@
         ]);
         toast('ดาวน์โหลดไฟล์ Excel แล้ว');
       } catch (err) { toast(err.message); } finally { b.disabled = false; }
+    };
+    $('#pdf').onclick = async () => {
+      const b = $('#pdf'); b.disabled = true;
+      try { await makePdfReport(`สมุดคะแนน_${safeName(title)}.pdf`, [gradebookSection(g)]); toast('ดาวน์โหลด PDF แล้ว'); }
+      catch (err) { toast(err.message); } finally { b.disabled = false; }
     };
     if (own.length) $('#del').onclick = async () => {
       const mixed = exams.length - own.length;
@@ -1284,6 +1292,183 @@
   }
 
   // ------------------------------------------------------------------ แอดมิน
+  // ------------------------------------------------------------------ PDF (โหลดเมื่อใช้)
+  const JSPDF_URL = 'https://cdn.jsdelivr.net/npm/jspdf@4.2.1/dist/jspdf.umd.min.js';
+  const PDFJS_URL = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js';
+  const PDFJS_WORKER = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+  const libs = {};
+  function loadLib(url, get, what) {
+    if (get()) return Promise.resolve(get());
+    if (!libs[url]) libs[url] = new Promise((res, rej) => {
+      const s = document.createElement('script'); s.src = url;
+      s.onload = () => res(get()); s.onerror = () => { delete libs[url]; rej(new Error(`โหลด${what}ไม่สำเร็จ ตรวจสอบอินเทอร์เน็ต`)); };
+      document.head.appendChild(s);
+    });
+    return libs[url];
+  }
+
+  /* รายงาน PDF ภาษาไทย: วาดแต่ละหน้าบน canvas (ฟอนต์ไทยถูกต้องเสมอ) แล้วรวมเป็น PDF A4
+     sections = [{ title, meta, columns: [{ h, w, align }], rows: [{ cells, muted, warn }], summary: [[label, value]], sign, landscape }] */
+  async function makePdfReport(filename, sections) {
+    const { jsPDF } = await loadLib(JSPDF_URL, () => window.jspdf, 'ตัวสร้าง PDF');
+    try { await Promise.all([document.fonts.load(`700 30px ${FONT_TH}`), document.fonts.load(`400 22px ${FONT_TH}`)]); } catch (err) { /* ฟอนต์สำรอง */ }
+    const sc = db.school ? db.school() : {}, me = db.user() || {};
+    const school = sc.name || me.school || '', logoSrc = sc.logo || me.logo;
+    let logo = null; if (logoSrc) { try { logo = await loadImg(logoSrc); } catch (err) { /* ไม่มีตรา */ } }
+    const today = new Date().toLocaleDateString('th-TH', { year: 'numeric', month: 'long', day: 'numeric' });
+    const pages = [];
+    for (const sec of sections) {
+      const land = !!sec.landscape, W = land ? 1754 : 1240, H = land ? 1240 : 1754, M = 70;
+      const headH = sec.columns.some(c => c.h.includes('\n')) ? 70 : 50, rowH = 42, top = 250;
+      const summaryH = (sec.summary ? 40 + Math.ceil(sec.summary.length / 2) * 38 : 0) + (sec.sign ? 170 : 0) + 30;
+      const cap = Math.floor((H - top - headH - 90) / rowH);
+      const chunks = []; for (let i = 0; i < Math.max(sec.rows.length, 1); i += cap) chunks.push(sec.rows.slice(i, i + cap));
+      if (H - 90 - (top + headH + chunks[chunks.length - 1].length * rowH) < summaryH) chunks.push(null);   // สรุปขึ้นหน้าใหม่
+      chunks.forEach((rows, pi) => pages.push({ sec, rows, land, W, H, M, headH, rowH, top, last: pi === chunks.length - 1, pi, pn: chunks.length }));
+    }
+    let doc = null;
+    pages.forEach((P, idx) => {
+      const { sec, W, H, M, headH, rowH, top } = P;
+      const cvs = document.createElement('canvas'); cvs.width = W; cvs.height = H;
+      const g = cvs.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.textBaseline = 'middle';
+      const T = (s, x, y, size, bold, align = 'left', color = '#111', maxW = 0) => {
+        s = String(s ?? ''); let sz = size; g.font = `${bold ? 700 : 400} ${sz}px ${FONT_TH}`;
+        if (maxW) { while (sz > size * 0.72 && g.measureText(s).width > maxW) { sz -= 1; g.font = `${bold ? 700 : 400} ${sz}px ${FONT_TH}`; }
+          while (s.length > 1 && g.measureText(s).width > maxW) s = s.slice(0, -2) + '…'; }
+        g.fillStyle = color; g.textAlign = align; g.fillText(s, x, y);
+      };
+      // หัวกระดาษ
+      if (logo) { const S = 96, k = S / Math.max(logo.width, logo.height); g.drawImage(logo, M, 50, logo.width * k, logo.height * k); }
+      if (school) T(school, W / 2, 78, 28, true, 'center');
+      T(sec.title, W / 2, 128, 32, true, 'center', '#111', W - 2 * M - 220);
+      (sec.meta || []).slice(0, 2).forEach((m, i) => T(m, W / 2, 172 + i * 34, 23, false, 'center', '#444', W - 2 * M));
+      // ตาราง
+      const tw = W - 2 * M, tot = sec.columns.reduce((a, c) => a + c.w, 0);
+      const xs = []; let x = M; sec.columns.forEach(c => { xs.push(x); x += (c.w / tot) * tw; }); xs.push(M + tw);
+      const cellX = (i, al) => (al === 'center' ? (xs[i] + xs[i + 1]) / 2 : al === 'right' ? xs[i + 1] - 10 : xs[i] + 10);
+      let y = top;
+      if (P.rows) {
+        g.fillStyle = '#E8F3EC'; g.fillRect(M, y, tw, headH);
+        sec.columns.forEach((c, i) => { const ls = c.h.split('\n'); ls.forEach((l, k) => T(l, cellX(i, 'center'), y + headH / 2 + (k - (ls.length - 1) / 2) * 26, k ? 19 : 21, !k, 'center', k ? '#444' : '#111', xs[i + 1] - xs[i] - 8)); });
+        y += headH;
+        P.rows.forEach((r, ri) => {
+          if (r.warn) { g.fillStyle = '#FFF4E5'; g.fillRect(M, y, tw, rowH); } else if (ri % 2) { g.fillStyle = '#F7F7F8'; g.fillRect(M, y, tw, rowH); }
+          r.cells.forEach((v, i) => { const al = sec.columns[i].align || 'left'; T(v, cellX(i, al), y + rowH / 2, 21, sec.columns[i].bold, al, r.muted ? '#888' : '#111', xs[i + 1] - xs[i] - 14); });
+          y += rowH;
+        });
+        if (!P.rows.length) { T('ไม่มีข้อมูล', W / 2, y + rowH / 2, 21, false, 'center', '#888'); y += rowH; }
+        g.strokeStyle = '#9CA3AF'; g.lineWidth = 1;
+        for (let yy = top; yy <= y + 0.5; yy += yy === top ? headH : rowH) { g.beginPath(); g.moveTo(M, yy); g.lineTo(M + tw, yy); g.stroke(); }
+        xs.forEach(xx => { g.beginPath(); g.moveTo(xx, top); g.lineTo(xx, y); g.stroke(); });
+      }
+      if (P.last) {
+        y += 36;
+        if (sec.summary) {
+          sec.summary.forEach(([k, v], i) => { const cx = M + (i % 2) * (tw / 2), cy = y + Math.floor(i / 2) * 38;
+            T(k, cx, cy, 22, false, 'left', '#444'); T(v, cx + 230, cy, 22, true); });
+          y += Math.ceil(sec.summary.length / 2) * 38 + 20;
+        }
+        if (sec.sign) {
+          const sx = W - M - 520;
+          T('ลงชื่อ ...................................................... ครูผู้สอน', sx, y + 50, 22);
+          T(`( ${me.name && !/@/.test(me.name) ? me.name : '......................................................'} )`, sx + 260, y + 96, 22, false, 'center');
+          T(`วันที่ ${today}`, sx + 260, y + 140, 20, false, 'center', '#444');
+        }
+      }
+      T(`${sec.title}${P.pn > 1 ? ` · หน้า ${P.pi + 1}/${P.pn}` : ''}`, M, H - 45, 17, false, 'left', '#888', W / 2);
+      T(`พิมพ์เมื่อ ${today} · หน้า ${idx + 1}/${pages.length}`, W - M, H - 45, 17, false, 'right', '#888');
+      const o = P.land ? 'landscape' : 'portrait';
+      if (!doc) doc = new jsPDF({ orientation: o, unit: 'mm', format: 'a4', compress: true }); else doc.addPage('a4', o);
+      doc.addImage(cvs.toDataURL('image/jpeg', 0.88), 'JPEG', 0, 0, P.land ? 297 : 210, P.land ? 210 : 297, undefined, 'FAST');
+    });
+    doc.save(filename);
+  }
+  const pctTxt = (a, b) => (b ? fmt(Math.round((1000 * a) / b) / 10) : '0');
+  const stat = list => { const v = list.map(Number); if (!v.length) return null;
+    return { n: v.length, mean: v.reduce((a, b) => a + b, 0) / v.length, max: Math.max(...v), min: Math.min(...v) }; };
+
+  /* PDF ผลสอบ 1 การสอบ: หน้าละห้อง (รวมคนในทะเบียนที่ยังไม่มีผล) + หน้าสรุปทุกห้อง */
+  async function examPdf(e, subs) {
+    const R = byRoom(subs, e), maxScore = subs.length ? +subs[0].max_score : e.num_questions;
+    const sets = e.num_sets > 1;
+    const cols = [{ h: 'เลขที่', w: 7, align: 'center' }, { h: 'รหัส', w: 11, align: 'center' }, { h: 'ชื่อ-สกุล', w: 36 },
+      ...(sets ? [{ h: 'ชุด', w: 6, align: 'center' }] : []), { h: `คะแนน\nเต็ม ${fmt(maxScore)}`, w: 10, align: 'center', bold: true },
+      { h: 'ร้อยละ', w: 9, align: 'center' }, { h: 'หมายเหตุ', w: 17 }];
+    const meta = [[e.subject, e.subject_code && `รหัสวิชา ${e.subject_code}`, e.name].filter(Boolean).join(' · '),
+      e.term ? `ภาคเรียน ${e.term}` : ''].filter(Boolean);
+    const secs = R.map(([room, list]) => {
+      const have = new Set(list.map(s => sidKey(s.student_id)));
+      const miss = room ? [...ROSTER.values()].filter(x => normRoom(x.class_name) === room && !have.has(sidKey(x.student_id))) : [];
+      const rows = [...list.map(s => ({ id: s.student_id, s })), ...miss.map(x => ({ id: x.student_id, s: null }))]
+        .sort((a, b) => bySeat(a.id, b.id)).map(({ id, s }) => ({
+          muted: !s, warn: s && s.needs_review,
+          cells: [numOf(id) ?? '', id, nameOf(id), ...(sets ? [s ? s.exam_set : ''] : []), s ? fmt(s.score) : '–', s ? pctTxt(s.score, s.max_score) : '',
+            !s ? 'ไม่มีผลสอบ' : s.needs_review ? 'รอครูตรวจบางข้อ' : ''] }));
+      const st = stat(list.map(s => s.score));
+      return { title: `ผลการสอบ ${room || 'ไม่ระบุห้อง'}`, meta, columns: cols, rows, sign: true,
+        summary: [['สอบแล้ว', `${list.length} คน${miss.length ? ` (ขาด ${miss.length})` : ''}`], ['คะแนนเฉลี่ย', st ? `${fmt(st.mean)} (${pctTxt(st.mean, maxScore)}%)` : '–'],
+          ['สูงสุด', st ? fmt(st.max) : '–'], ['ต่ำสุด', st ? fmt(st.min) : '–']] };
+    });
+    if (R.length > 1) secs.unshift({ title: 'สรุปผลการสอบทุกห้อง', meta, sign: false,
+      columns: [{ h: 'ห้อง', w: 20, align: 'center' }, { h: 'จำนวน', w: 12, align: 'center' }, { h: 'เฉลี่ย', w: 14, align: 'center' },
+        { h: 'ร้อยละ', w: 12, align: 'center' }, { h: 'สูงสุด', w: 12, align: 'center' }, { h: 'ต่ำสุด', w: 12, align: 'center' }],
+      rows: R.map(([room, l]) => { const st = stat(l.map(s => s.score)); return { cells: [room || 'ไม่ระบุห้อง', l.length, fmt(st.mean), pctTxt(st.mean, maxScore), fmt(st.max), fmt(st.min)] }; }),
+      summary: (() => { const st = stat(subs.map(s => s.score)); return [['รวมทุกห้อง', `${st.n} คน`], ['เฉลี่ยรวม', `${fmt(st.mean)} (${pctTxt(st.mean, maxScore)}%)`]]; })() });
+    await makePdfReport(`${safeName(examLabel(e))}_รายห้อง.pdf`, secs);
+  }
+
+  /* ข้อมูลสมุดคะแนนของห้อง (ใช้ทั้งหน้าจอ / Excel / PDF) */
+  function gradebookData(g) {
+    const c = g.c;
+    const exams = g.exams.sort((a, b) => (a.subject || '').localeCompare(b.subject || '', 'th') || a.created_at.localeCompare(b.created_at));
+    const subs = g.subs;
+    const inRoster = c ? [...ROSTER.values()].filter(x => normRoom(x.class_name) === c).map(x => x.student_id) : [];
+    const known = new Set(subs.map(s => sidKey(s.student_id)));
+    const ids = [...new Set([...subs.map(s => s.student_id), ...inRoster.filter(i => !known.has(sidKey(i)))])].sort(bySeat);
+    const cell = {}; subs.forEach(s => { cell[sidKey(s.student_id) + '|' + s.exam_id] = s; });
+    const maxOf = e => { const s = subs.find(x => x.exam_id === e.id); return s ? +s.max_score : e.num_questions; };
+    const maxTotal = exams.reduce((a, e) => a + maxOf(e), 0);
+    const rows = ids.map(sid => {
+      const sc = exams.map(e => cell[sidKey(sid) + '|' + e.id]);
+      const total = sc.reduce((a, s) => a + (s ? +s.score : 0), 0);
+      return { sid, sc, total, pct: maxTotal ? Math.round((1000 * total) / maxTotal) / 10 : 0, missing: sc.filter(s => !s).length };
+    });
+    return { exams, subs, ids, rows, maxOf, maxTotal };
+  }
+  function gradebookSection(g) {
+    const { exams, rows, maxOf, maxTotal } = gradebookData(g);
+    const many = exams.length > 3;
+    return { title: `สมุดคะแนน ${g.c || 'ไม่ระบุห้อง'}`, meta: [g.t ? `ภาคเรียน ${g.t}` : '', `${exams.length} การสอบ · ${rows.length} คน`].filter(Boolean),
+      landscape: many, sign: true,
+      columns: [{ h: 'เลขที่', w: 6, align: 'center' }, { h: 'รหัส', w: 9, align: 'center' }, { h: 'ชื่อ-สกุล', w: many ? 24 : 30 },
+        ...exams.map(e => ({ h: `${e.subject || e.name}\n${e.subject ? e.name + ' · ' : ''}เต็ม ${fmt(maxOf(e))}`, w: 10, align: 'center' })),
+        { h: `รวม\nเต็ม ${fmt(maxTotal)}`, w: 9, align: 'center', bold: true }, { h: 'ร้อยละ', w: 8, align: 'center' }],
+      rows: rows.map(r => ({ muted: r.missing === exams.length, cells: [numOf(r.sid) ?? '', r.sid, nameOf(r.sid), ...r.sc.map(s => (s ? fmt(s.score) : '–')), fmt(r.total), fmt(r.pct)] })),
+      summary: [['นักเรียน', `${rows.length} คน`], ['เฉลี่ยรวม', rows.length ? `${fmt(rows.reduce((a, r) => a + r.pct, 0) / rows.length)}%` : '–']] };
+  }
+
+  /* นำเข้ารายชื่อจาก PDF: มีตัวหนังสือ → อ่านตรง ๆ · เป็นภาพสแกน → แปลงหน้าเป็นภาพแล้ว OCR */
+  async function pdfRoster(file, onProgress) {
+    const pdfjs = await loadLib(PDFJS_URL, () => window.pdfjsLib, 'ตัวอ่าน PDF');
+    pdfjs.GlobalWorkerOptions.workerSrc = PDFJS_WORKER;
+    onProgress('กำลังเปิด PDF…');
+    const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+    const text = [];
+    for (let p = 1; p <= doc.numPages; p++) text.push(...Roster.pdfItemsToRows((await (await doc.getPage(p)).getTextContent()).items));
+    const rows = Roster.fromTable(text);
+    if (rows.length >= 3 && rows.filter(r => r.name).length >= rows.length * 0.8) return { rows, imgs: null };
+    const out = [], imgs = [];                                      // PDF ที่เป็นภาพสแกน
+    for (let p = 1; p <= Math.min(doc.numPages, 20); p++) {
+      onProgress(`หน้า ${p}/${doc.numPages}: แปลงเป็นภาพ…`);
+      const page = await doc.getPage(p), vp0 = page.getViewport({ scale: 1 }), vp = page.getViewport({ scale: 2200 / Math.max(vp0.width, vp0.height) });
+      const cvs = document.createElement('canvas'); cvs.width = vp.width; cvs.height = vp.height;
+      await page.render({ canvasContext: cvs.getContext('2d'), viewport: vp }).promise;
+      const r = await ocrRoster(cvs, t => onProgress(`หน้า ${p}/${doc.numPages}: ${t}`), out.length ? out[out.length - 1].class_name : '');
+      out.push(...r.rows); imgs.push(r.preview);
+    }
+    return { rows: out, imgs };
+  }
+
   // ------------------------------------------------------------------ ทะเบียนนักเรียน (แอดมินแก้ได้ · ครูดูได้)
   let stuClass = null, importRows = null, importSrc = null;
   async function viewStudents() {
@@ -1303,11 +1488,11 @@
       ${admin ? `<div class="card"><b>เพิ่มรายชื่อ</b>
         <p class="muted small">รหัสที่มีอยู่แล้วจะถูกอัปเดต (ชื่อ ห้อง เลขที่) ไม่ซ้ำซ้อน</p>
         <div class="row wrap">
-          <label class="btn green" style="flex:1;cursor:pointer">${I.down} นำเข้าไฟล์ Excel / CSV<input type="file" id="xl" accept=".xlsx,.xls,.csv,.ods" class="hidden"></label>
+          <label class="btn green" style="flex:1;cursor:pointer">${I.down} นำเข้าไฟล์ Excel / CSV / PDF<input type="file" id="xl" accept=".xlsx,.xls,.csv,.ods,.pdf,application/pdf" class="hidden"></label>
           <label class="btn" style="flex:1;cursor:pointer">${I.photo} ถ่าย/เลือกรูปใบรายชื่อ<input type="file" id="img" accept="image/*" multiple class="hidden"></label>
           <button class="btn secondary" id="add" style="flex:1">เพิ่มทีละคน</button>
         </div>
-        <p class="muted small" style="margin:0">ไฟล์ Excel ควรมีหัวคอลัมน์ เช่น <b>เลขที่ · เลขประจำตัว · ชื่อ-นามสกุล · ชั้น/ห้อง</b> (หรือชื่อห้องอยู่บรรทัดหัวกระดาษ/ชื่อชีต) · รูปถ่ายแอปจะอ่านให้แล้วให้ตรวจแก้ก่อนบันทึก</p>
+        <p class="muted small" style="margin:0">ไฟล์ Excel/PDF ควรมีหัวคอลัมน์ เช่น <b>เลขที่ · เลขประจำตัว · ชื่อ-นามสกุล · ชั้น/ห้อง</b> (หรือชื่อห้องอยู่บรรทัดหัวกระดาษ/ชื่อชีต) · รูปถ่ายแอปจะอ่านให้แล้วให้ตรวจแก้ก่อนบันทึก</p>
         <p id="prog" class="small" style="margin:0"></p></div>` : ''}
       ${classes.length ? `<div class="row wrap" style="align-items:flex-end">
         <label class="f grow">ห้อง<select id="cls">${classes.map(c => `<option value="${esc(c)}" ${c === stuClass ? 'selected' : ''}>${esc(c || 'ไม่ระบุห้อง')} (${all.filter(x => normRoom(x.class_name) === c).length})</option>`).join('')}</select></label>
@@ -1324,6 +1509,11 @@
       const f = ev.target.files[0]; ev.target.value = ''; if (!f) return;
       try {
         prog('กำลังอ่านไฟล์…');
+        if (/\.pdf$/i.test(f.name) || f.type === 'application/pdf') {
+          const r = await pdfRoster(f, prog); prog('');
+          if (!r.rows.length) throw new Error('ไม่พบรายชื่อใน PDF — ต้องมีเลขประจำตัวและชื่อ');
+          importRows = r.rows; importSrc = r.imgs ? { kind: 'image', imgs: r.imgs } : { kind: 'file', name: f.name }; return render();
+        }
         const X = await loadXLSX(), wb = X.read(await f.arrayBuffer(), { type: 'array' });
         const rows = wb.SheetNames.flatMap(n => Roster.fromTable(X.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: false, defval: '' }), n));
         if (!rows.length) throw new Error('ไม่พบรายชื่อในไฟล์ — ต้องมีคอลัมน์รหัส/เลขประจำตัว และชื่อ');
@@ -1434,10 +1624,10 @@
     });
     return tessReady;
   }
-  async function ocrRoster(file, onProgress) {
+  async function ocrRoster(file, onProgress, cls = '') {
     onProgress('เตรียมรูป…');
     const [O, T] = await Promise.all([loadCV(), loadTess()]), cv = window.cv;
-    const src = await fileToMat(file), g = new cv.Mat(), bw = new cv.Mat(), hor = new cv.Mat(), ver = new cv.Mat(), lines = new cv.Mat(), out = new cv.Mat();
+    const src = file instanceof HTMLCanvasElement ? cv.imread(file) : await fileToMat(file), g = new cv.Mat(), bw = new cv.Mat(), hor = new cv.Mat(), ver = new cv.Mat(), lines = new cv.Mat(), out = new cv.Mat();
     let canvas, preview;
     try {
       cv.cvtColor(src, g, cv.COLOR_RGBA2GRAY);
@@ -1462,7 +1652,7 @@
       await w.setParameters({ preserve_interword_spaces: '1', tessedit_pageseg_mode: '6' });
       const { data } = await w.recognize(canvas);
       onProgress('');
-      return { rows: Roster.fromLines(data.text.split('\n')), preview };
+      return { rows: Roster.fromLines(data.text.split('\n'), cls), preview };
     } finally { await w.terminate(); }
   }
 

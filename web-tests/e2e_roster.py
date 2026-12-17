@@ -6,6 +6,8 @@ DOCS = "/home/claude/omr-grader/docs"
 OPENCV = "/home/claude/jsomr/node_modules/@techstark/opencv-js/dist/opencv.js"
 XLSX = "/home/claude/jsomr/node_modules/xlsx/dist/xlsx.full.min.js"
 TN = "/home/claude/tess/node_modules"
+PL = "/home/claude/pdflibs/node_modules"
+rtp = json.load(open("/tmp/roster_truth_pdf.json"))
 truth = json.load(open("/tmp/truth.json")); rt = json.load(open("/tmp/roster_truth.json"))
 # ไฟล์ Excel แบบโรงเรียน: หัวกระดาษมีห้อง, คอลัมน์ คำนำหน้า/ชื่อ/นามสกุล แยกกัน
 wb = Workbook(); ws = wb.active; ws.title = "Sheet1"
@@ -33,6 +35,8 @@ try:
                           (r".*@tesseract\.js-data/(tha/4\.0\.0_best_int/[^?]*)", TN + "/@tesseract.js-data"),
                           (r".*@tesseract\.js-data/(eng/4\.0\.0_best_int/[^?]*)", TN + "/@tesseract.js-data")]:
             ctx.route(re.compile(pat), local(pat, base))
+        for pat, base in [(r".*jspdf@4\.2\.1/dist/([^?]*)", PL + "/jspdf/dist"), (r".*pdfjs-dist@3\.11\.174/build/([^?]*)", PL + "/pdfjs-dist/build")]:
+            ctx.route(re.compile(pat), local(pat, base))
         ctx.route(re.compile(r".*(fonts\.googleapis|fonts\.gstatic|supabase-js).*"), lambda r: r.abort())
         pg = ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
         shots = []; shot = lambda n: (pg.screenshot(path=f"/tmp/ros_{len(shots):02d}_{n}.png", full_page=True), shots.append(n))
@@ -55,9 +59,24 @@ try:
         T = {r["student_id"]: r["name"] for r in rt["rows"]}
         okid = sum(i in T for i in ids); okname = sum(T.get(i) == n for i, n in zip(ids, names))
         print(f"OCR {ocr_s:.1f}s rows {len(ids)} ids {okid}/{len(T)} names {okname}/{len(T)}")
-        assert okid >= len(T) - 1 and pg.locator("#defcls").input_value() == rt["class_name"]; shot("ocr_preview")
+        shot("ocr_preview"); print("defcls", pg.locator("#defcls").input_value(), "first", ids[:2], names[:2], [i.input_value() for i in pg.locator('[data-k="class_name"]').all()][:3])
+        assert okid >= len(T) - 1 and pg.locator("#defcls").input_value() == rt["class_name"]
         pg.get_by_role("button", name=re.compile(r"บันทึก \d+ คน")).click()
         expect(pg.locator("#cls")).to_be_visible(); expect(pg.locator("#cls option")).to_have_count(2)
+        # PDF ที่มีตัวหนังสือ (2 หน้า)
+        pg.set_input_files("#xl", "/tmp/roster_text.pdf")
+        expect(pg.get_by_text("ตรวจรายชื่อก่อนบันทึก")).to_be_visible(timeout=30000)
+        ids = [i.input_value() for i in pg.locator('[data-k="student_id"]').all()]; names = [i.input_value() for i in pg.locator('[data-k="name"]').all()]
+        TP = {r["student_id"]: r["name"] for r in rtp["rows"]}
+        assert len(ids) == 35 and sum(TP.get(i) == n for i, n in zip(ids, names)) == 35, (len(ids), [(i, n) for i, n in zip(ids, names) if TP.get(i) != n][:3])
+        assert pg.locator("#defcls").input_value() == rtp["class_name"]; shot("pdf_text_preview")
+        pg.get_by_role("button", name="ยกเลิก").click()
+        # PDF ที่เป็นภาพสแกน → OCR
+        pg.set_input_files("#xl", "/tmp/roster_scan.pdf")
+        expect(pg.get_by_text("ตรวจรายชื่อก่อนบันทึก")).to_be_visible(timeout=180000)
+        ids = [i.input_value() for i in pg.locator('[data-k="student_id"]').all()]
+        print("scanned PDF ids", sum(i in TP for i in ids), "/ 35"); assert sum(i in TP for i in ids) >= 34
+        expect(pg.locator('img[alt="รูปใบรายชื่อ"]')).to_have_count(1); pg.get_by_role("button", name="ยกเลิก").click()
         # การสอบ + สแกน → ชื่อขึ้น
         pg.goto(URL + "#/new"); pg.fill("#subject", "คณิต"); pg.fill("#class_name", "ม.2/3"); pg.fill("#name", "กลางภาค")
         pg.get_by_role("button", name="ถัดไป: ใส่เฉลย").click(); pg.locator("details summary").click(); pg.fill("#paste", "กขคง" * 10)
@@ -80,6 +99,25 @@ try:
         with pg.expect_download() as d: pg.get_by_role("button", name=re.compile("ส่งออก Excel")).click()
         d.value.save_as("/tmp/gb2.xlsx"); w = load_workbook("/tmp/gb2.xlsx")["สมุดคะแนน"]
         assert [c.value for c in w[1]][:3] == ["เลขที่", "รหัสนักเรียน", "ชื่อ-สกุล"] and w.cell(4, 3).value == "นายสมปอง ตั้งใจ" and w.cell(4, 4).value == truth["s2"] + 0, [c.value for c in w[4]]
+        # PDF ผลสอบรายห้อง + สมุดคะแนน + ทุกห้อง
+        pg.goto(e1 + "/summary")
+        with pg.expect_download(timeout=60000) as d: pg.get_by_role("button", name=re.compile("ส่งออก PDF รายห้อง")).click()
+        d.value.save_as("/tmp/exam_rooms.pdf"); assert d.value.suggested_filename.endswith(".pdf")
+        pg.goto(URL + "#/classes"); pg.locator("button.item", has_text="ม.2/3").click()
+        with pg.expect_download(timeout=60000) as d: pg.locator("#pdf").click()
+        d.value.save_as("/tmp/gradebook.pdf")
+        pg.goto(URL + "#/classes")
+        with pg.expect_download(timeout=60000) as d: pg.locator("[data-pdf]").first.click()
+        d.value.save_as("/tmp/all_rooms.pdf")
+        # ห้องเต็ม 35 คน (จากรูป) → สมุดคะแนนหลายหน้า
+        pg.goto(URL + "#/new"); pg.fill("#subject", "ไทย"); pg.fill("#class_name", rt["class_name"]); pg.fill("#name", "เก็บคะแนน")
+        pg.get_by_role("button", name="ถัดไป: ใส่เฉลย").click(); pg.locator("details summary").click(); pg.fill("#paste", "กขคง" * 10)
+        pg.get_by_role("button", name="ใช้ข้อความนี้").click(); pg.get_by_role("button", name="บันทึกเฉลย").click()
+        expect(pg.get_by_role("button", name="สแกนกระดาษคำตอบ")).to_be_visible()
+        pg.goto(URL + "#/classes"); pg.locator("button.item", has_text=rt["class_name"]).click()
+        expect(pg.locator("table.gradebook tbody tr")).to_have_count(35)
+        with pg.expect_download(timeout=60000) as d: pg.locator("#pdf").click()
+        d.value.save_as("/tmp/gradebook35.pdf")
         assert not errs, errs
         print("E2E ROSTER PASSED;", len(shots), "screenshots")
         b.close()
