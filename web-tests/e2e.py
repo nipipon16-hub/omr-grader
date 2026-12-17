@@ -133,7 +133,7 @@ try:
         # แก้ไขข้อมูลการสอบ
         pg.goto(exam_url); pg.get_by_role("button", name="แก้ไขข้อมูลการสอบ").click()
         pg.fill("#m-class", "ม.2/4"); pg.locator("#m-ok").click()
-        expect(pg.get_by_text("ม.2/4 · 40 ข้อ")).to_be_visible()
+        expect(pg.get_by_text(re.compile(r"ม\.2/4 · ภาคเรียน .* · 40 ข้อ"))).to_be_visible()
         # แยกข้อมูลครู: ออก → สมัครครูอีกคน → ต้องไม่เห็นการสอบ
         pg.goto(URL + "#/account"); shot("account"); pg.get_by_role("button", name="ออกจากระบบ").click()
         pg.get_by_role("link", name="สมัครสมาชิก").click()

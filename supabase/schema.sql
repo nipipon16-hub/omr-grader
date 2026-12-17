@@ -96,3 +96,109 @@ returns void language sql security definer set search_path = public as $$
 $$;
 revoke all on function public.delete_my_account() from public, anon;
 grant execute on function public.delete_my_account() to authenticated;
+
+-- =====================================================================
+-- v3: ภาคเรียน · ถังขยะ · รหัสบนกระดาษ · แอดมิน/ปิดบัญชี · ตั้งค่ากลางโรงเรียน  (รันซ้ำได้)
+-- =====================================================================
+alter table public.exams add column if not exists term text not null default '';
+alter table public.exams add column if not exists sheet_code int;          -- รหัสที่พิมพ์บนกระดาษ (คงเดิมแม้กู้จากแบ็กอัพ)
+alter table public.exams add column if not exists deleted_at timestamptz;  -- อยู่ในถังขยะ
+update public.exams set sheet_code = (id % 65536)::int where sheet_code is null;
+create or replace function public.exam_sheet_code() returns trigger language plpgsql as $$
+begin new.sheet_code := coalesce(new.sheet_code, (new.id % 65536)::int); return new; end $$;
+drop trigger if exists exam_sheet_code on public.exams;
+create trigger exam_sheet_code before insert on public.exams for each row execute function public.exam_sheet_code();
+
+alter table public.profiles add column if not exists role   text    not null default 'teacher';
+alter table public.profiles add column if not exists active boolean not null default true;
+alter table public.profiles add column if not exists email  text    not null default '';
+do $$ begin
+  alter table public.profiles add constraint profiles_role_chk check (role in ('teacher', 'admin'));
+exception when duplicate_object then null; end $$;
+update public.profiles p set email = u.email from auth.users u where u.id = p.id and p.email = '';
+
+-- สมัครใหม่: เก็บอีเมลด้วย, ถ้ายังไม่มีแอดมินเลย คนแรกเป็นแอดมิน
+create or replace function public.handle_new_user()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  insert into public.profiles (id, name, school, email, role)
+  values (new.id,
+          coalesce(new.raw_user_meta_data->>'name', new.raw_user_meta_data->>'full_name', split_part(new.email, '@', 1)),
+          coalesce(new.raw_user_meta_data->>'school', ''),
+          coalesce(new.email, ''),
+          case when exists (select 1 from public.profiles where role = 'admin') then 'teacher' else 'admin' end);
+  return new;
+end $$;
+
+create or replace function public.is_admin() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.profiles where id = auth.uid() and role = 'admin' and active);
+$$;
+create or replace function public.is_active() returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce((select active from public.profiles where id = auth.uid()), false);
+$$;
+
+-- ครูแก้บทบาท/สถานะตัวเองไม่ได้ และต้องเหลือแอดมินอย่างน้อย 1 คน
+create or replace function public.guard_profile() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is not null and not public.is_admin()
+     and (new.role is distinct from old.role or new.active is distinct from old.active or new.email is distinct from old.email) then
+    raise exception 'เฉพาะแอดมินเท่านั้นที่เปลี่ยนบทบาท/สถานะบัญชีได้';
+  end if;
+  if old.role = 'admin' and old.active and (new.role <> 'admin' or not new.active)
+     and not exists (select 1 from public.profiles where role = 'admin' and active and id <> old.id) then
+    raise exception 'ต้องมีแอดมินที่ใช้งานอยู่อย่างน้อย 1 คน';
+  end if;
+  return new;
+end $$;
+drop trigger if exists guard_profile on public.profiles;
+create trigger guard_profile before update on public.profiles for each row execute function public.guard_profile();
+
+-- นโยบายใหม่: แอดมินเห็น/แก้โปรไฟล์ครูได้ (ไม่เห็นคะแนน) · บัญชีที่ถูกปิดเข้าถึงข้อมูลไม่ได้
+drop policy if exists "own profile" on public.profiles;
+drop policy if exists "profiles read" on public.profiles;
+drop policy if exists "profiles update" on public.profiles;
+create policy "profiles read" on public.profiles for select using (id = auth.uid() or public.is_admin());
+create policy "profiles update" on public.profiles for update
+  using (id = auth.uid() or public.is_admin()) with check (id = auth.uid() or public.is_admin());
+
+drop policy if exists "own exams" on public.exams;
+create policy "own exams" on public.exams
+  for all using (teacher_id = auth.uid() and public.is_active())
+  with check (teacher_id = auth.uid() and public.is_active());
+
+drop policy if exists "own submissions" on public.submissions;
+create policy "own submissions" on public.submissions
+  for all using (teacher_id = auth.uid() and public.is_active())
+  with check (
+    teacher_id = auth.uid() and public.is_active()
+    and exists (select 1 from public.exams e where e.id = exam_id and e.teacher_id = auth.uid())
+  );
+
+-- ตั้งค่ากลางของโรงเรียน (แถวเดียว)
+create table if not exists public.school_settings (
+  id         int primary key default 1 check (id = 1),
+  name       text not null default '',
+  logo       text check (logo is null or char_length(logo) < 400000),
+  updated_at timestamptz not null default now()
+);
+insert into public.school_settings (id) values (1) on conflict do nothing;
+alter table public.school_settings enable row level security;
+drop policy if exists "school read" on public.school_settings;
+drop policy if exists "school write" on public.school_settings;
+create policy "school read" on public.school_settings for select to authenticated using (true);
+create policy "school write" on public.school_settings for update using (public.is_admin()) with check (public.is_admin());
+
+-- สถิติรายครูสำหรับแอดมิน (นับจำนวนเท่านั้น ไม่เปิดเผยคะแนน)
+create or replace function public.admin_teacher_stats()
+returns table (teacher_id uuid, exams bigint, scanned bigint)
+language sql stable security definer set search_path = public as $$
+  select p.id,
+         (select count(*) from public.exams e where e.teacher_id = p.id and e.deleted_at is null),
+         (select count(*) from public.submissions s where s.teacher_id = p.id)
+  from public.profiles p where public.is_admin();
+$$;
+revoke all on function public.admin_teacher_stats() from public, anon;
+grant execute on function public.admin_teacher_stats() to authenticated;

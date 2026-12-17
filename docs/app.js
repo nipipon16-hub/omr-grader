@@ -42,6 +42,9 @@
     chev: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#6B7280" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>',
     plus: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
     photo: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/></svg>',
+    book: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg>',
+    box: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8v13H3V8M1 3h22v5H1zM10 12h4"/></svg>',
+    shield: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',
     down: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>',
   };
   const topbar = (title, back, right = '<span class="spacer"></span>', icon = I.back) =>
@@ -68,6 +71,9 @@
   }
 
   // ------------------------------------------------------------------ exam helpers
+  const sheetCode = e => (e.sheet_code ?? (e.id & 0xFFFF));
+  const currentTerm = () => { const d = new Date(), m = d.getMonth() + 1, y = d.getFullYear() + 543;
+    return m >= 5 && m <= 10 ? `1/${y}` : m >= 11 ? `2/${y}` : `2/${y - 1}`; };
   const examLabel = e => [e.subject, e.class_name, e.name].filter(Boolean).join(' · ');
   const hasKey = e => e.answer_key && Object.keys(e.answer_key).length > 0;
   const setNames = e => (e.num_sets > 1 ? 'ABCD'.slice(0, e.num_sets).split('') : ['A']);
@@ -89,10 +95,11 @@
     [/^\/exam\/(\d+)$/, viewExam], [/^\/exam\/(\d+)\/key$/, viewKey], [/^\/exam\/(\d+)\/sheet$/, viewSheet],
     [/^\/exam\/(\d+)\/scan$/, viewScan], [/^\/scan$/, viewScan], [/^\/exam\/(\d+)\/summary$/, viewSummary],
     [/^\/sub\/(\d+)$/, viewSub], [/^\/sub\/(\d+)\/review$/, viewReview],
+    [/^\/classes$/, viewClasses], [/^\/class\/(.+)$/, viewClass], [/^\/data$/, viewData], [/^\/admin$/, viewAdmin],
   ];
   async function render() {
     if (teardown) { try { teardown(); } catch (e) { /* ignore */ } teardown = null; }
-    document.body.classList.remove('camera');
+    document.body.classList.remove('camera', 'wide');
     const path = location.hash.replace(/^#/, '') || (db.user() ? '/home' : '/login');
     const hit = routes.map(([re, fn, auth = true]) => [path.match(re), fn, auth]).find(([m]) => m);
     if (!hit) return go(db.user() ? '/home' : '/login');
@@ -202,7 +209,7 @@
       <div class="card" style="flex-direction:row;align-items:center;gap:14px">
         <div class="avatar" style="width:64px;height:64px;border-radius:32px;font-size:26px">${initial(u.name)}</div>
         <div class="col" style="gap:0;min-width:0"><b style="font-size:19px">${esc(u.name)}</b>
-          <span class="muted small">${esc(u.school || 'ยังไม่ได้ใส่โรงเรียน')}</span><span class="muted small">${esc(u.email)}</span></div>
+          <span class="muted small">${esc(u.school || 'ยังไม่ได้ใส่โรงเรียน')}</span><span class="muted small">${esc(u.email)}${u.role === 'admin' ? ' · แอดมิน' : ''}</span></div>
       </div>
       <div class="info">การสอบและคะแนนของคุณ ครูคนอื่นมองไม่เห็น ${db.mode === 'demo' ? '(โหมดทดลอง: เก็บในเครื่องนี้)' : ''}</div>
       <div class="card">
@@ -233,12 +240,7 @@
     $('#logo').onchange = async ev => {
       const f = ev.target.files[0]; if (!f) return;
       try {
-        const im = await loadImg(URL.createObjectURL(f));
-        const k = Math.min(1, 320 / Math.max(im.width, im.height));
-        const c = document.createElement('canvas'); c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
-        c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); URL.revokeObjectURL(im.src);
-        let data = c.toDataURL('image/png');
-        if (data.length > 350000) data = c.toDataURL('image/jpeg', 0.85);
+        const data = await shrinkLogo(f);
         await db.updateProfile({ logo: data }); toast('บันทึกตราโรงเรียนแล้ว'); render();
       } catch (err) { toast('ใช้รูปนี้ไม่ได้: ' + err.message); }
     };
@@ -254,7 +256,16 @@
   // ------------------------------------------------------------------ หน้าแรก
   let homeFilter = { subject: null, q: '' };   // subject null = ทั้งหมด
   async function viewHome() {
-    const u = db.user(), exams = await db.listExams();
+    document.body.classList.add('wide');
+    const u = db.user();
+    if (u.active === false) {
+      $app.innerHTML = `<div class="center-load"><div class="avatar" style="width:72px;height:72px">!</div><h1>บัญชีถูกระงับ</h1>
+        <p class="muted" style="text-align:center">แอดมินของโรงเรียนปิดบัญชี ${esc(u.email)} ไว้ชั่วคราว ข้อมูลของคุณยังอยู่ครบ<br>ติดต่อแอดมินเพื่อเปิดใช้งาน</p>
+        <button class="btn secondary" id="out" style="max-width:320px">ออกจากระบบ</button></div>`;
+      $('#out').onclick = async () => { await db.signOut(); go('/login'); };
+      return;
+    }
+    const exams = await db.listExams();
     const cur = exams[0];
     const subjects = [...new Set(exams.map(e => e.subject || ''))].sort((a, b) => (a || '~').localeCompare(b || '~', 'th'));
     if (homeFilter.subject !== null && !subjects.includes(homeFilter.subject)) homeFilter.subject = null;
@@ -280,6 +291,11 @@
         <button class="avatar" data-go="/account" aria-label="บัญชีของฉัน">${initial(u.name)}</button>
       </div>
       ${demoBanner()}
+      <div class="nav-row">
+        <button class="nav-btn" data-go="/classes">${I.book} สมุดคะแนน</button>
+        <button class="nav-btn" data-go="/data">${I.box} จัดการข้อมูล</button>
+        ${u.role === 'admin' ? `<button class="nav-btn" data-go="/admin">${I.shield} แอดมิน</button>` : ''}
+      </div>
       ${cur ? `
       <div class="hero">
         <div class="row between" style="align-items:flex-start">
@@ -320,17 +336,20 @@
         <label class="f" style="width:38%">รหัสวิชา<input type="text" id="subject_code" value="${esc(st.subject_code || '')}" placeholder="เช่น ค22101" autocomplete="off"></label>
       </div>
       <datalist id="dl-subj">${subjects.map(s => `<option value="${esc(s)}">`).join('')}</datalist>
-      <label class="f">ห้อง (ถ้ามี)<input type="text" id="class_name" list="dl-class" value="${esc(st.class_name || '')}" placeholder="เช่น ม.2/3" autocomplete="off"></label>
+      <div class="row" style="align-items:flex-end">
+        <label class="f grow">ห้อง<input type="text" id="class_name" list="dl-class" value="${esc(st.class_name || '')}" placeholder="เช่น ม.2/3" autocomplete="off"></label>
+        <label class="f" style="width:38%">ภาคเรียน<input type="text" id="term" value="${esc(st.term || '')}" placeholder="เช่น 2/2569" autocomplete="off"></label>
+      </div>
       <datalist id="dl-class">${classes.map(s => `<option value="${esc(s)}">`).join('')}</datalist>
       <label class="f">ชื่อการสอบ<input type="text" id="name" value="${esc(st.name || '')}" placeholder="เช่น กลางภาค 1/2569"></label>`;
   }
-  const readFields = st => ['subject', 'subject_code', 'class_name', 'name'].forEach(k => { const el = $('#' + k); if (el) el.oninput = () => (st[k] = el.value); });
+  const readFields = st => ['subject', 'subject_code', 'class_name', 'term', 'name'].forEach(k => { const el = $('#' + k); if (el) el.oninput = () => (st[k] = el.value); });
 
   async function viewNewExam() {
     const all = await db.listExams();
     const subjects = [...new Set(all.map(e => e.subject).filter(Boolean))];
     const classes = [...new Set(all.map(e => e.class_name).filter(Boolean))];
-    const st = { n: 40, c: 4, s: 1, subject: homeFilter.subject || '', subject_code: '', class_name: '', name: '' };
+    const st = { n: 40, c: 4, s: 1, subject: homeFilter.subject || '', subject_code: '', class_name: '', term: currentTerm(), name: '' };
     const draw = () => {
       $app.innerHTML = `${topbar('สร้างการสอบใหม่', '/home', undefined, I.close)}
         ${examFields(st, subjects, classes)}
@@ -357,7 +376,7 @@
         if (!name) return fail('ตั้งชื่อการสอบก่อน');
         $('#ok').disabled = true;
         try {
-          const e = await db.createExam({ subject, subject_code: st.subject_code.trim(), class_name: st.class_name.trim(), name, num_questions: st.n,
+          const e = await db.createExam({ subject, subject_code: st.subject_code.trim(), class_name: st.class_name.trim(), term: st.term.trim(), name, num_questions: st.n,
             num_choices: st.c, num_sets: st.s, answer_key: {}, dropped: [] });
           go(`/exam/${e.id}/key`);
         } catch (err) { toast(err.message); $('#ok').disabled = false; }
@@ -370,17 +389,18 @@
     const all = await db.listExams();
     const subjects = [...new Set(all.map(x => x.subject).filter(Boolean))];
     const classes = [...new Set(all.map(x => x.class_name).filter(Boolean))];
-    const st = { subject: e.subject || '', subject_code: e.subject_code || '', class_name: e.class_name || '', name: e.name };
+    const st = { subject: e.subject || '', subject_code: e.subject_code || '', class_name: e.class_name || '', term: e.term || '', name: e.name };
     const v = await modal(`<h2>แก้ไขข้อมูลการสอบ</h2>
       <label class="f">วิชา<input type="text" id="m-subject" list="m-dl1" value="${esc(st.subject)}"></label>
       <datalist id="m-dl1">${subjects.map(s => `<option value="${esc(s)}">`).join('')}</datalist>
       <label class="f">รหัสวิชา<input type="text" id="m-code" value="${esc(st.subject_code)}"></label>
       <label class="f">ห้อง<input type="text" id="m-class" list="m-dl2" value="${esc(st.class_name)}"></label>
       <datalist id="m-dl2">${classes.map(s => `<option value="${esc(s)}">`).join('')}</datalist>
+      <label class="f">ภาคเรียน<input type="text" id="m-term" value="${esc(st.term)}" placeholder="เช่น 2/2569"></label>
       <label class="f">ชื่อการสอบ<input type="text" id="m-name" value="${esc(st.name)}"></label>
       <button class="btn" id="m-ok">บันทึก</button><button class="btn secondary" data-v="">ยกเลิก</button>`,
       (m, done) => (m.querySelector('#m-ok').onclick = () => done(JSON.stringify({
-        subject: m.querySelector('#m-subject').value.trim(), subject_code: m.querySelector('#m-code').value.trim(), class_name: m.querySelector('#m-class').value.trim(),
+        subject: m.querySelector('#m-subject').value.trim(), subject_code: m.querySelector('#m-code').value.trim(), class_name: m.querySelector('#m-class').value.trim(), term: m.querySelector('#m-term').value.trim(),
         name: m.querySelector('#m-name').value.trim() }))));
     if (!v) return false;
     const p = JSON.parse(v);
@@ -390,6 +410,7 @@
 
   // ------------------------------------------------------------------ รายละเอียดการสอบ
   async function viewExam(id) {
+    document.body.classList.add('wide');
     const [e, subs] = await Promise.all([db.getExam(id), db.listSubs(id)]);
     const review = subs.filter(s => s.needs_review).length;
     const pencil = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>';
@@ -397,7 +418,7 @@
       <div class="hero">
         <div class="row between" style="align-items:flex-start">
           <div class="col" style="gap:2px;min-width:0"><b style="font-size:20px">${esc(e.name)}</b>
-            <span class="small" style="opacity:.9">${esc(e.subject_code ? e.subject_code + ' · ' : '')}${esc(e.class_name ? e.class_name + ' · ' : '')}${e.num_questions} ข้อ · ${e.num_choices} ตัวเลือก${e.num_sets > 1 ? ` · ${e.num_sets} ชุด` : ''}</span></div>
+            <span class="small" style="opacity:.9">${esc(e.subject_code ? e.subject_code + ' · ' : '')}${esc(e.class_name ? e.class_name + ' · ' : '')}${esc(e.term ? 'ภาคเรียน ' + e.term + ' · ' : '')}${e.num_questions} ข้อ · ${e.num_choices} ตัวเลือก${e.num_sets > 1 ? ` · ${e.num_sets} ชุด` : ''}</span></div>
           <span class="pill">ตรวจแล้ว ${subs.length}</span></div>
         ${hasKey(e) ? `<button class="btn" data-go="/exam/${e.id}/scan">${I.scan} สแกนกระดาษคำตอบ</button>`
           : `<button class="btn" data-go="/exam/${e.id}/key">ใส่เฉลยก่อนสแกน</button>`}
@@ -408,7 +429,7 @@
         <button class="stat" data-go="/exam/${e.id}/sheet" style="text-align:left"><span class="muted small">กระดาษคำตอบ</span><b style="font-size:17px">พิมพ์</b></button>
         <button class="stat" data-go="/exam/${e.id}/summary" style="text-align:left" ${subs.length ? '' : 'disabled'}><span class="muted small">ผลสรุป</span><b style="font-size:17px">ดู/ส่งออก</b></button>
       </div>
-      <p class="muted small">รหัสการสอบบนกระดาษ: <b>${e.id & 0xFFFF}</b> — แอปใช้รหัสนี้แยกว่ากระดาษเป็นของการสอบไหน</p>
+      <p class="muted small">รหัสการสอบบนกระดาษ: <b>${sheetCode(e)}</b> — แอปใช้รหัสนี้แยกว่ากระดาษเป็นของการสอบไหน</p>
       <h2>นักเรียน (${subs.length})</h2>
       <div class="list">${subs.length ? subs.map(s => `
         <button class="item" data-go="/sub/${s.id}">
@@ -416,11 +437,11 @@
           <div class="t"><b>${esc(s.student_id)}</b><span>${fmt(s.score)}/${fmt(s.max_score)} · ชุด ${esc(s.exam_set)}${s.needs_review ? ' · รอตรวจ' : ''}</span></div>${I.chev}
         </button>`).join('') : '<p class="muted">ยังไม่ได้สแกน</p>'}</div>
       <div class="grow"></div>
-      <button class="link" id="del" style="color:var(--bad)">ลบการสอบนี้</button>`;
+      <button class="link" id="del" style="color:var(--bad)">ย้ายการสอบนี้ไปถังขยะ</button>`;
     $('#edit').onclick = async () => { if (await editExamInfo(e)) render(); };
     $('#del').onclick = async () => {
-      if (await confirmBox('ลบการสอบ?', `"${examLabel(e)}" และผลตรวจ ${subs.length} คนจะถูกลบ`, 'ลบ', true)) {
-        await db.deleteExam(e.id); toast('ลบแล้ว'); go('/home');
+      if (await confirmBox('ย้ายการสอบไปถังขยะ?', `"${examLabel(e)}" และผลตรวจ ${subs.length} คน กู้คืนได้ภายใน 30 วันที่หน้า "จัดการข้อมูล"`, 'ย้ายไปถังขยะ', true)) {
+        await db.trashExam(e.id); toast('ย้ายไปถังขยะแล้ว'); go('/home');
       }
     };
   }
@@ -511,15 +532,24 @@
   // ------------------------------------------------------------------ กระดาษคำตอบ
   // ---- กระดาษคำตอบ: ฐาน OMR จาก OpenCV + หัวกระดาษภาษาไทย/ตราโรงเรียนวาดด้วย canvas
   const FONT_TH = "'IBM Plex Sans Thai', 'Sarabun', 'Noto Sans Thai', sans-serif";
+  async function shrinkLogo(f) {
+    const im = await loadImg(URL.createObjectURL(f));
+    const k = Math.min(1, 320 / Math.max(im.width, im.height));
+    const c = document.createElement('canvas'); c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
+    c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); URL.revokeObjectURL(im.src);
+    let data = c.toDataURL('image/png');
+    if (data.length > 350000) data = c.toDataURL('image/jpeg', 0.85);
+    return data;
+  }
   const loadImg = src => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
   const SHEET_GREEN = [24, 128, 70];   // สีเขียวกระดาษคำตอบ (#188046)
   async function composeSheet(O, e, profile, theme = 'green') {
     const L = O.SheetLayout.auto(e.num_questions, e.num_choices, e.num_sets);
-    const mat = O.renderSheet(L, '', e.id, { plain: true });
+    const mat = O.renderSheet(L, '', sheetCode(e), { plain: true });
     const cvs = document.createElement('canvas'); window.cv.imshow(cvs, mat); mat.delete();
     const ink = theme === 'green' ? `rgb(${SHEET_GREEN.join(',')})` : '#000';
     if (theme === 'green') {           // ย้อมเส้น/วง/ตัวเลขเป็นสีเขียว ยกเว้นมุมดำ แถบทิศ และแถบรหัส
-      const mk = O.renderSheet(L, '', e.id, { marksOnly: true }), keep = mk.data;
+      const mk = O.renderSheet(L, '', sheetCode(e), { marksOnly: true }), keep = mk.data;
       const ctx0 = cvs.getContext('2d'), id = ctx0.getImageData(0, 0, cvs.width, cvs.height), px = id.data;
       for (let i = 0, j = 0; j < keep.length; i += 4, j++) {
         if (keep[j] < 128) continue;
@@ -542,6 +572,8 @@
     };
     // แถวบน: ตรา + ชื่อกระดาษ + วิชา/รหัสวิชา
     let tx = 120;
+    const sc = db.school ? db.school() : {};
+    profile = { ...(profile || {}), logo: sc.logo || (profile && profile.logo), school: sc.name || (profile && profile.school) };
     if (profile && profile.logo) {
       try { const im = await loadImg(profile.logo); const S = 94, s = S / Math.max(im.width, im.height);   // ตรา y 94-188 ไม่ชนป้ายรหัสนักเรียน
         g.drawImage(im, 112 + (S - im.width * s) / 2, 94 + (S - im.height * s) / 2, im.width * s, im.height * s); tx = 226; } catch (err) { /* ข้ามตรา */ }
@@ -593,8 +625,8 @@
     const draw = () => {
       const a5 = sheetMode === 'a5x2';
       $app.innerHTML = `${topbar('กระดาษคำตอบ', `/exam/${e.id}`)}
-        <p class="muted small">${esc(examLabel(e))} · ${e.num_questions} ข้อ · รหัสการสอบ ${e.id & 0xFFFF}</p>
-        ${(db.user() || {}).logo ? '' : `<div class="demo-banner">บัญชีนี้ (${esc((db.user() || {}).email || '')}) ยังไม่มีตราโรงเรียน — <a href="#/account"><b>เพิ่มตราที่บัญชีของฉัน</b></a></div>`}
+        <p class="muted small">${esc(examLabel(e))} · ${e.num_questions} ข้อ · รหัสการสอบ ${sheetCode(e)}</p>
+        ${((db.school && db.school().logo) || (db.user() || {}).logo) ? '' : `<div class="demo-banner">บัญชีนี้ (${esc((db.user() || {}).email || '')}) ยังไม่มีตราโรงเรียน — <a href="#/account"><b>เพิ่มตราที่บัญชีของฉัน</b></a></div>`}
         <div class="seg" id="mode"><button data-v="a5x2" class="${a5 ? 'on' : ''}">A4 ได้ 2 ชุด (ตัดครึ่ง)</button><button data-v="a4" class="${a5 ? '' : 'on'}">A4 ชุดเดียว</button></div>
         <div class="seg" id="theme"><button data-v="green" class="${sheetTheme === 'green' ? 'on' : ''}">สีเขียว</button><button data-v="bw" class="${sheetTheme === 'bw' ? 'on' : ''}">ขาวดำ</button></div>
         <div id="print-area" class="${a5 ? 'two-up' : 'one-up'}">${a5
@@ -670,7 +702,7 @@
       const code = O.readCode(warped);
       let target = ctx.exam;
       if (code !== null) {
-        const owner = ctx.exams.find(e => O.codeOf(e.id) === code);
+        const owner = ctx.exams.find(e => sheetCode(e) === code);
         if (!owner) throw new UserError(`กระดาษนี้ (รหัส ${code}) ไม่ใช่ของการสอบใดในบัญชีคุณ`);
         if (!target) target = owner;
         else if (owner.id !== target.id) {
@@ -737,6 +769,9 @@
     teardown = () => { alive = false; clearTimeout(timer); if (stream) stream.getTracks().forEach(t => t.stop()); };
 
     setMsg('กำลังโหลดตัวตรวจ… (ครั้งแรกใช้เวลาสักครู่)');
+    // ถ้าครูเลือกรูปก่อนตัวตรวจโหลดเสร็จ ให้จำไว้แล้วตรวจทันทีที่พร้อม
+    let pendingFiles = null, fileHandler = null;
+    $('#file').onchange = ev => { pendingFiles = [...ev.target.files]; ev.target.value = ''; if (fileHandler) fileHandler(); };
     const O = await loadCV(); if (!alive) return;
     const cv = window.cv;
 
@@ -769,8 +804,9 @@
       c.getContext('2d').drawImage(video, 0, 0); return cv.imread(c);
     }
 
-    $('#file').onchange = async ev => {
-      for (const f of ev.target.files) {
+    fileHandler = async () => {
+      const files = pendingFiles || []; pendingFiles = null;
+      for (const f of files) {
         setMsg('กำลังตรวจ ' + f.name);
         try {
           const mat = await fileToMat(f);
@@ -779,8 +815,9 @@
           bump(r); showLast(r.row, r.skipped ? 'เก็บผลเดิม' : r.replaced ? 'แทนที่แล้ว' : r.moved ? 'ย้ายไปการสอบที่ถูก' : '', r.exam);
         } catch (e) { toast(`${f.name}: ${e instanceof O.SheetNotFoundError ? 'หากระดาษไม่เจอ' : e.message}`, 4000); }
       }
-      setMsg('ตรวจรูปที่เลือกเสร็จแล้ว', true); ev.target.value = '';
+      setMsg('ตรวจรูปที่เลือกเสร็จแล้ว', true);
     };
+    if (pendingFiles) fileHandler();
 
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: false,
@@ -908,6 +945,7 @@
 
   // ------------------------------------------------------------------ สรุป + ส่งออก
   async function viewSummary(id) {
+    document.body.classList.add('wide');
     const [e, subs] = await Promise.all([db.getExam(id), db.listSubs(id)]);
     if (!subs.length) return go(`/exam/${id}`);
     const res = subs.map(s => ({ score: +s.score, maxScore: +s.max_score, chosen: s.chosen, correct: s.correct }));
@@ -935,8 +973,8 @@
         ${items.map(it => `<tr><td>${it.question}</td><td>${it.p}</td><td>${it.r}</td>${it.counts.map(c => `<td>${c}</td>`).join('')}<td>${it.quality}</td></tr>`).join('')}</table>
         <p class="muted small">p = สัดส่วนคนตอบถูก (0.2–0.8 ดี) · r = อำนาจจำแนก (≥ 0.2 ใช้ได้)</p></details>
       <div class="grow"></div>
-      <button class="btn green" id="csv">${I.down} ส่งออกคะแนน (Excel/CSV)</button>
-      <button class="btn secondary" id="csv2">ส่งออกวิเคราะห์รายข้อ</button>`;
+      <button class="btn green" id="xlsx">${I.down} ส่งออก Excel (.xlsx)</button>
+      <button class="btn secondary" id="csv">ส่งออกคะแนนเป็น CSV</button>`;
     const dl = (name, rows) => {
       const csv = '﻿' + rows.map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
       const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
@@ -947,9 +985,269 @@
       ['รหัสนักเรียน', 'ชุด', 'คะแนน', 'เต็ม', 'ร้อยละ', 'หมายเหตุ', ...Array.from({ length: e.num_questions }, (_, q) => `ข้อ${q + 1}`)],
       ...subs.map(s => [s.student_id, s.exam_set, s.score, s.max_score, s.max_score ? Math.round((1000 * s.score) / s.max_score) / 10 : 0,
         (s.flags || []).join('; '), ...s.chosen.map((c, q) => label(c) + (s.correct[q] ? '' : ' ✗'))])]);
-    $('#csv2').onclick = () => dl(`${safe}_วิเคราะห์ข้อสอบ.csv`, [
-      ['ข้อ', 'p', 'r', ...Array.from({ length: e.num_choices }, (_, c) => 'เลือก ' + THAI[c]), 'ว่าง', 'ผล'],
-      ...items.map(it => [it.question, it.p, it.r, ...it.counts, it.blank, it.quality])]);
+    $('#xlsx').onclick = async () => {
+      const b = $('#xlsx'); b.disabled = true;
+      try { await downloadXlsx(`${safe}.xlsx`, examSheets(e, subs)); toast('ดาวน์โหลดไฟล์ Excel แล้ว'); }
+      catch (err) { toast(err.message); } finally { b.disabled = false; }
+    };
+  }
+
+  // ------------------------------------------------------------------ Excel (.xlsx) ด้วย SheetJS (โหลดเมื่อใช้)
+  const XLSX_URL = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
+  let xlsxReady = null;
+  function loadXLSX() {
+    if (window.XLSX) return Promise.resolve(window.XLSX);
+    if (!xlsxReady) xlsxReady = new Promise((res, rej) => {
+      const s = document.createElement('script'); s.src = XLSX_URL;
+      s.onload = () => res(window.XLSX); s.onerror = () => { xlsxReady = null; rej(new Error('โหลดตัวสร้างไฟล์ Excel ไม่สำเร็จ')); };
+      document.head.appendChild(s);
+    });
+    return xlsxReady;
+  }
+  /* sheets = [{ name, rows: [[...], ...], widths?: [..] }] */
+  async function downloadXlsx(filename, sheets) {
+    const X = await loadXLSX(), wb = X.utils.book_new();
+    for (const sh of sheets) {
+      const ws = X.utils.aoa_to_sheet(sh.rows);
+      ws['!cols'] = (sh.widths || sh.rows[0].map((_, i) => Math.min(40, Math.max(8, ...sh.rows.map(r => String(r[i] ?? '').length + 2))))).map(w => ({ wch: w }));
+      if (sh.freeze !== false) ws['!freeze'] = { xSplit: 0, ySplit: 1 };
+      X.utils.book_append_sheet(wb, ws, sh.name.slice(0, 31));
+    }
+    X.writeFile(wb, filename);
+  }
+  const safeName = s => String(s).replace(/[^\p{L}\p{N}_.-]+/gu, '_').replace(/_+/g, '_').replace(/^_|_$/g, '') || 'export';
+  function examSheets(e, subs) {
+    const res = subs.map(s => ({ score: +s.score, maxScore: +s.max_score, chosen: s.chosen, correct: s.correct }));
+    const S = G.summarize(res) || { count: 0, maxScore: '', mean: 0, sd: 0, median: '', min: '', max: '' };
+    const items = G.itemAnalysis(res, e.num_choices);
+    return [
+      { name: 'คะแนน', rows: [['รหัสนักเรียน', 'ชุด', 'คะแนน', 'เต็ม', 'ร้อยละ', 'ต้องตรวจ'],
+        ...subs.map(s => [s.student_id, s.exam_set, +s.score, +s.max_score, s.max_score ? Math.round((1000 * s.score) / s.max_score) / 10 : 0, (s.flags || []).join('; ')])] },
+      { name: 'คำตอบรายข้อ', rows: [['รหัสนักเรียน', ...Array.from({ length: e.num_questions }, (_, q) => `ข้อ ${q + 1}`)],
+        ...subs.map(s => [s.student_id, ...s.chosen.map((c, q) => label(c) + (s.correct[q] ? '' : ' ✗'))])] },
+      { name: 'วิเคราะห์ข้อสอบ', rows: [['ข้อ', 'ความยาก p', 'อำนาจจำแนก r', ...Array.from({ length: e.num_choices }, (_, c) => 'เลือก ' + THAI[c]), 'ว่าง', 'ผลวิเคราะห์'],
+        ...items.map(it => [it.question, it.p, it.r, ...it.counts, it.blank, it.quality])] },
+      { name: 'สรุป', freeze: false, rows: [['รายการ', 'ค่า'], ['วิชา', e.subject || ''], ['รหัสวิชา', e.subject_code || ''], ['ห้อง', e.class_name || ''],
+        ['ภาคเรียน', e.term || ''], ['การสอบ', e.name], ['จำนวนคน', S.count], ['คะแนนเต็ม', S.maxScore], ['ค่าเฉลี่ย', Math.round(S.mean * 100) / 100],
+        ['ส่วนเบี่ยงเบนมาตรฐาน', Math.round(S.sd * 100) / 100], ['มัธยฐาน', S.median], ['ต่ำสุด', S.min], ['สูงสุด', S.max]] },
+    ];
+  }
+
+  // ------------------------------------------------------------------ สมุดคะแนนรายห้อง
+  const classKey = (c, t) => encodeURIComponent(JSON.stringify([c || '', t || '']));
+  async function viewClasses() {
+    document.body.classList.add('wide');
+    const exams = await db.listExams();
+    const groups = {};
+    exams.forEach(e => { const k = classKey(e.class_name, e.term); (groups[k] = groups[k] || { c: e.class_name || '', t: e.term || '', exams: [] }).exams.push(e); });
+    const list = Object.entries(groups).sort((a, b) => (b[1].t || '').localeCompare(a[1].t || '') || a[1].c.localeCompare(b[1].c, 'th'));
+    const terms = [...new Set(list.map(([, g]) => g.t))];
+    $app.innerHTML = `${topbar('สมุดคะแนนรายห้อง', '/home')}
+      <p class="muted">รวมคะแนนทุกการสอบของห้องเดียวกัน (ห้อง + ภาคเรียน) เป็นตารางเดียว ส่งออกเป็น Excel ได้</p>
+      ${list.length ? terms.map(t => `<h2>${t ? 'ภาคเรียน ' + esc(t) : 'ไม่ระบุภาคเรียน'}</h2>
+        <div class="list grid2">${list.filter(([, g]) => g.t === t).map(([k, g]) => `
+          <button class="item" data-go="/class/${k}">
+            <div class="badge b-blue">${g.exams.length}</div>
+            <div class="t"><b>${esc(g.c || 'ไม่ระบุห้อง')}</b><span>${esc([...new Set(g.exams.map(e => e.subject || e.name))].join(', '))}</span></div>${I.chev}
+          </button>`).join('')}</div>`).join('')
+        : '<div class="card"><p class="muted">ยังไม่มีการสอบ — ใส่ "ห้อง" และ "ภาคเรียน" ตอนสร้างการสอบ แล้วสมุดคะแนนจะรวมให้เอง</p></div>'}`;
+  }
+
+  async function viewClass(key) {
+    document.body.classList.add('wide');
+    const [c, t] = JSON.parse(decodeURIComponent(key));
+    const exams = (await db.listExams()).filter(e => (e.class_name || '') === c && (e.term || '') === t)
+      .sort((a, b) => (a.subject || '').localeCompare(b.subject || '', 'th') || a.created_at.localeCompare(b.created_at));
+    if (!exams.length) return go('/classes');
+    const subs = await db.listSubsFor(exams.map(e => e.id));
+    const ids = [...new Set(subs.map(s => s.student_id))].sort();
+    const cell = {}; subs.forEach(s => { cell[s.student_id + '|' + s.exam_id] = s; });
+    const maxTotal = exams.reduce((a, e) => a + (subs.find(s => s.exam_id === e.id) ? +subs.find(s => s.exam_id === e.id).max_score : e.num_questions), 0);
+    const rows = ids.map(sid => {
+      const sc = exams.map(e => cell[sid + '|' + e.id]);
+      const total = sc.reduce((a, s) => a + (s ? +s.score : 0), 0);
+      return { sid, sc, total, pct: maxTotal ? Math.round((1000 * total) / maxTotal) / 10 : 0, missing: sc.filter(s => !s).length };
+    });
+    const head = e => `${e.subject || e.name}${e.subject ? '<br><span class="muted small">' + esc(e.name) + '</span>' : ''}`;
+    const title = `${c || 'ไม่ระบุห้อง'}${t ? ' · ' + t : ''}`;
+    $app.innerHTML = `${topbar('สมุดคะแนน ' + title, '/classes')}
+      <div class="stats">
+        <div class="stat"><span class="muted small">นักเรียน</span><b>${ids.length}</b></div>
+        <div class="stat"><span class="muted small">การสอบ</span><b>${exams.length}</b></div>
+        <div class="stat"><span class="muted small">เฉลี่ยรวม</span><b>${rows.length ? fmt(rows.reduce((a, r) => a + r.pct, 0) / rows.length) + '%' : '–'}</b></div>
+      </div>
+      <div class="table-wrap"><table class="t gradebook">
+        <thead><tr><th>รหัสนักเรียน</th>${exams.map(e => `<th><a href="#/exam/${e.id}">${head(e)}</a></th>`).join('')}<th>รวม<br><span class="muted small">เต็ม ${fmt(maxTotal)}</span></th><th>%</th></tr></thead>
+        <tbody>${rows.map(r => `<tr><td><b>${esc(r.sid)}</b></td>${r.sc.map(s => s
+          ? `<td><a href="#/sub/${s.id}" class="${s.needs_review ? 'warn-txt' : ''}">${fmt(s.score)}</a></td>` : '<td class="muted">–</td>').join('')}
+          <td><b>${fmt(r.total)}</b></td><td>${fmt(r.pct)}</td></tr>`).join('') || `<tr><td colspan="${exams.length + 3}" class="muted">ยังไม่มีผลตรวจ</td></tr>`}</tbody>
+      </table></div>
+      <p class="muted small">– = ยังไม่ได้สแกน · ตัวเลขสีส้ม = มีข้อรอครูตรวจ · แตะคะแนนเพื่อดูกระดาษคำตอบ</p>
+      <div class="row wrap">
+        <button class="btn green" id="xlsx" style="flex:1">${I.down} ส่งออก Excel</button>
+        <button class="btn danger" id="del" style="flex:1">ย้ายทั้งห้องไปถังขยะ</button>
+      </div>`;
+    $('#xlsx').onclick = async () => {
+      const b = $('#xlsx'); b.disabled = true;
+      try {
+        await downloadXlsx(`สมุดคะแนน_${safeName(title)}.xlsx`, [
+          { name: 'สมุดคะแนน', rows: [['รหัสนักเรียน', ...exams.map(e => [e.subject, e.name].filter(Boolean).join(' - ')), 'รวม', 'ร้อยละ'],
+            ...rows.map(r => [r.sid, ...r.sc.map(s => (s ? +s.score : '')), r.total, r.pct]),
+            ['คะแนนเต็ม', ...exams.map(e => { const s = subs.find(x => x.exam_id === e.id); return s ? +s.max_score : e.num_questions; }), maxTotal, 100]] },
+          ...exams.map(e => ({ ...examSheets(e, subs.filter(s => s.exam_id === e.id))[0], name: safeName(e.subject || e.name).slice(0, 28) + '-' + (e.sheet_code ?? e.id) })),
+        ]);
+        toast('ดาวน์โหลดไฟล์ Excel แล้ว');
+      } catch (err) { toast(err.message); } finally { b.disabled = false; }
+    };
+    $('#del').onclick = async () => {
+      if (!(await confirmBox(`ย้ายห้อง ${title} ไปถังขยะ?`, `การสอบ ${exams.length} รายการและผลตรวจทั้งหมดของห้องนี้จะอยู่ในถังขยะ กู้คืนได้ภายใน 30 วัน`, 'ย้ายไปถังขยะ', true))) return;
+      const n = await db.trashWhere({ class_name: c, term: t }); toast(`ย้าย ${n} การสอบไปถังขยะแล้ว`); go('/classes');
+    };
+  }
+
+  // ------------------------------------------------------------------ จัดการข้อมูล: แบ็กอัพ / กู้คืน / ถังขยะ / ลบเป็นชุด
+  async function viewData() {
+    document.body.classList.add('wide');
+    const [exams, trash] = await Promise.all([db.listExams(), db.listTrash()]);
+    const terms = [...new Set(exams.map(e => e.term || ''))].sort().reverse();
+    const classes = [...new Set(exams.map(e => (e.class_name || '') + '|' + (e.term || '')))].sort();
+    const daysLeft = e => Math.max(0, 30 - Math.floor((Date.now() - new Date(e.deleted_at).getTime()) / 864e5));
+    $app.innerHTML = `${topbar('จัดการข้อมูล', '/home')}
+      <div class="cols">
+        <div class="card">
+          <h2>สำรองข้อมูล</h2>
+          <p class="muted small">ดาวน์โหลดการสอบ เฉลย และคะแนนทั้งหมด (${exams.length} การสอบ) เป็นไฟล์เดียว เก็บไว้ในเครื่องหรือ Google Drive</p>
+          <button class="btn" id="backup">${I.down} ดาวน์โหลดไฟล์สำรอง</button>
+          <label class="btn secondary" style="cursor:pointer">กู้คืนจากไฟล์สำรอง<input type="file" id="restore" accept=".json,application/json" class="hidden"></label>
+          <p class="muted small">กู้คืนจะเพิ่มการสอบที่ยังไม่มีในบัญชี ส่วนที่มีอยู่แล้ว (รหัสบนกระดาษเดียวกัน) จะข้าม ไม่ทับของเดิม</p>
+        </div>
+        <div class="card">
+          <h2>ลบเป็นชุด</h2>
+          <label class="f">ทั้งภาคเรียน<select id="term">${terms.map(t => `<option value="${esc(t)}">${t ? esc(t) : 'ไม่ระบุภาคเรียน'} (${exams.filter(e => (e.term || '') === t).length} การสอบ)</option>`).join('')}</select></label>
+          <button class="btn danger" id="del-term" ${terms.length ? '' : 'disabled'}>ย้ายทั้งภาคเรียนไปถังขยะ</button>
+          <label class="f">ทั้งห้อง<select id="cls">${classes.map(k => { const [c, t] = k.split('|');
+            return `<option value="${esc(k)}">${esc(c || 'ไม่ระบุห้อง')}${t ? ' · ' + esc(t) : ''} (${exams.filter(e => (e.class_name || '') + '|' + (e.term || '') === k).length})</option>`; }).join('')}</select></label>
+          <button class="btn danger" id="del-cls" ${classes.length ? '' : 'disabled'}>ย้ายทั้งห้องไปถังขยะ</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="row between"><h2>ถังขยะ (${trash.length})</h2>${trash.length ? '<button class="link" id="empty" style="color:var(--bad)">ลบถาวรทั้งหมด</button>' : ''}</div>
+        <p class="muted small">การสอบที่ลบจะอยู่ที่นี่ 30 วัน แล้วถูกลบถาวรอัตโนมัติ</p>
+        <div class="list">${trash.map(e => `
+          <div class="item"><div class="badge b-bad">${daysLeft(e)}<span style="font-size:10px">วัน</span></div>
+            <div class="t"><b>${esc(examLabel(e))}</b><span>${e.term ? 'ภาคเรียน ' + esc(e.term) + ' · ' : ''}${e.num_questions} ข้อ</span></div>
+            <button class="btn secondary" data-restore="${e.id}" style="width:auto;min-height:44px;font-size:15px">กู้คืน</button>
+            <button class="icon-btn" data-purge="${e.id}" aria-label="ลบถาวร" style="color:var(--bad)">${I.close}</button>
+          </div>`).join('') || '<p class="muted">ถังขยะว่าง</p>'}</div>
+      </div>`;
+    $('#backup').onclick = async () => {
+      const data = await db.exportAll();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }));
+      a.download = `omr-backup-${new Date().toISOString().slice(0, 10)}.json`; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+      toast(`ดาวน์โหลดไฟล์สำรองแล้ว (${data.exams.length} การสอบ)`);
+    };
+    $('#restore').onchange = async ev => {
+      const f = ev.target.files[0]; if (!f) return;
+      try {
+        const data = JSON.parse(await f.text());
+        if (!(await confirmBox('กู้คืนจากไฟล์สำรอง?', `ไฟล์นี้มี ${(data.exams || []).length} การสอบ (สำรองเมื่อ ${String(data.exported_at || '').slice(0, 10)})`, 'กู้คืน'))) return;
+        const r = await db.importAll(data);
+        toast(`กู้คืนแล้ว ${r.added} การสอบ (${r.subs} ผลตรวจ)${r.skipped ? ` · ข้าม ${r.skipped} ที่มีอยู่แล้ว` : ''}`, 5000); render();
+      } catch (err) { toast(err instanceof SyntaxError ? 'อ่านไฟล์ไม่ได้ — ต้องเป็นไฟล์ .json ที่ดาวน์โหลดจากแอปนี้' : err.message, 5000); }
+      ev.target.value = '';
+    };
+    const delTerm = $('#del-term');
+    if (delTerm) delTerm.onclick = async () => {
+      const t = $('#term').value, n = exams.filter(e => (e.term || '') === t).length;
+      if (!(await confirmBox(`ย้ายภาคเรียน ${t || '(ไม่ระบุ)'} ไปถังขยะ?`, `${n} การสอบ และผลตรวจทั้งหมด กู้คืนได้ภายใน 30 วัน`, 'ย้ายไปถังขยะ', true))) return;
+      toast(`ย้าย ${await db.trashWhere({ term: t })} การสอบไปถังขยะแล้ว`); render();
+    };
+    const delCls = $('#del-cls');
+    if (delCls) delCls.onclick = async () => {
+      const [c, t] = $('#cls').value.split('|');
+      if (!(await confirmBox(`ย้ายห้อง ${c || '(ไม่ระบุ)'}${t ? ' · ' + t : ''} ไปถังขยะ?`, 'การสอบและผลตรวจทั้งหมดของห้องนี้ กู้คืนได้ภายใน 30 วัน', 'ย้ายไปถังขยะ', true))) return;
+      toast(`ย้าย ${await db.trashWhere({ class_name: c, term: t })} การสอบไปถังขยะแล้ว`); render();
+    };
+    $app.querySelectorAll('[data-restore]').forEach(b => (b.onclick = async () => { await db.restoreExam(+b.dataset.restore); toast('กู้คืนแล้ว'); render(); }));
+    $app.querySelectorAll('[data-purge]').forEach(b => (b.onclick = async () => {
+      if (await confirmBox('ลบถาวร?', 'การสอบนี้และผลตรวจทั้งหมดจะหายไป กู้คืนไม่ได้', 'ลบถาวร', true)) { await db.purgeExam(+b.dataset.purge); toast('ลบถาวรแล้ว'); render(); }
+    }));
+    const empty = $('#empty');
+    if (empty) empty.onclick = async () => {
+      if (!(await confirmBox('ลบถาวรทั้งหมดในถังขยะ?', `${trash.length} การสอบจะหายไป กู้คืนไม่ได้`, 'ลบถาวรทั้งหมด', true))) return;
+      for (const e of trash) await db.purgeExam(e.id);
+      toast('ล้างถังขยะแล้ว'); render();
+    };
+  }
+
+  // ------------------------------------------------------------------ แอดมิน
+  async function viewAdmin() {
+    document.body.classList.add('wide');
+    const me = db.user();
+    if (me.role !== 'admin') { $app.innerHTML = `${topbar('แอดมิน', '/home')}<div class="err">เฉพาะแอดมินเท่านั้น</div>`; return; }
+    const [teachers, school] = [await db.listTeachers(), db.school()];
+    $app.innerHTML = `${topbar('แอดมิน', '/home')}
+      <div class="cols">
+        <div class="card">
+          <h2>ตั้งค่ากลางของโรงเรียน</h2>
+          <p class="muted small">ใช้กับกระดาษคำตอบของครูทุกคน (ถ้าตั้งไว้ จะแทนตรา/ชื่อที่ครูตั้งเอง)</p>
+          <div class="row">
+            <div style="width:88px;height:88px;border-radius:16px;background:#F3F4F6;display:flex;align-items:center;justify-content:center;flex:none;overflow:hidden">
+              ${school.logo ? `<img src="${school.logo}" alt="ตราโรงเรียนกลาง" style="max-width:100%;max-height:100%">` : '<span class="muted small">ยังไม่มี</span>'}</div>
+            <div class="col grow">
+              <label class="btn secondary" style="cursor:pointer;min-height:48px">${school.logo ? 'เปลี่ยนตรา' : 'เลือกรูปตรา'}<input type="file" id="s-logo" accept="image/*" class="hidden"></label>
+              ${school.logo ? '<button class="link" id="s-logo-del" style="color:var(--bad);padding:0">ลบตรากลาง</button>' : ''}
+            </div>
+          </div>
+          <label class="f">ชื่อโรงเรียน<input type="text" id="s-name" value="${esc(school.name || '')}" placeholder="เช่น โรงเรียนวารินชำราบ"></label>
+          <button class="btn secondary" id="s-save">บันทึกชื่อโรงเรียน</button>
+        </div>
+        <div class="card">
+          <h2>ภาพรวม</h2>
+          <div class="stats">
+            <div class="stat"><span class="muted small">ครูทั้งหมด</span><b>${teachers.length}</b></div>
+            <div class="stat"><span class="muted small">ใช้งานอยู่</span><b style="color:var(--ok)">${teachers.filter(t => t.active).length}</b></div>
+            <div class="stat"><span class="muted small">แอดมิน</span><b>${teachers.filter(t => t.role === 'admin').length}</b></div>
+          </div>
+          <p class="muted small">แอดมินจัดการบัญชีได้ แต่มองไม่เห็นข้อสอบและคะแนนของครูคนอื่น บัญชีที่ปิดจะเข้าถึงข้อมูลของตัวเองไม่ได้จนกว่าจะเปิดใหม่</p>
+        </div>
+      </div>
+      <div class="card">
+        <h2>บัญชีครู (${teachers.length})</h2>
+        <div class="table-wrap"><table class="t">
+          <thead><tr><th>ชื่อ</th><th>อีเมล</th><th>การสอบ</th><th>สแกนแล้ว</th><th>บทบาท</th><th>สถานะ</th><th></th></tr></thead>
+          <tbody>${teachers.map(t => `<tr class="${t.active ? '' : 'muted'}">
+            <td><b>${esc(t.name)}</b>${t.id === me.id ? ' <span class="pill-s">คุณ</span>' : ''}<br><span class="small muted">${esc(t.school || '')}</span></td>
+            <td class="small">${esc(t.email)}</td><td>${t.exams}</td><td>${t.scanned}</td>
+            <td>${t.role === 'admin' ? '<span class="pill-s b-blue">แอดมิน</span>' : 'ครู'}</td>
+            <td>${t.active ? '<span class="pill-s b-ok">ใช้งาน</span>' : '<span class="pill-s b-bad">ปิดอยู่</span>'}</td>
+            <td><div class="row" style="gap:6px;justify-content:flex-end">
+              <button class="btn secondary sm" data-act="${t.id}" data-v="${t.active ? 'off' : 'on'}">${t.active ? 'ปิดบัญชี' : 'เปิดบัญชี'}</button>
+              <button class="btn secondary sm" data-role="${t.id}" data-v="${t.role === 'admin' ? 'teacher' : 'admin'}">${t.role === 'admin' ? 'ถอดแอดมิน' : 'ตั้งเป็นแอดมิน'}</button>
+            </div></td></tr>`).join('')}</tbody>
+        </table></div>
+      </div>`;
+    const run = async (fn, okMsg) => { try { await fn(); toast(okMsg); render(); } catch (err) { toast(err.message, 4000); } };
+    $app.querySelectorAll('[data-act]').forEach(b => (b.onclick = async () => {
+      const t = teachers.find(x => x.id === b.dataset.act), on = b.dataset.v === 'on';
+      if (!on && !(await confirmBox(`ปิดบัญชี ${t.name}?`, 'ครูคนนี้จะเข้าถึงการสอบและคะแนนของตัวเองไม่ได้จนกว่าจะเปิดใหม่ (ข้อมูลไม่ถูกลบ)', 'ปิดบัญชี', true))) return;
+      run(() => db.setTeacher(t.id, { active: on }), on ? 'เปิดบัญชีแล้ว' : 'ปิดบัญชีแล้ว');
+    }));
+    $app.querySelectorAll('[data-role]').forEach(b => (b.onclick = async () => {
+      const t = teachers.find(x => x.id === b.dataset.role), role = b.dataset.v;
+      if (!(await confirmBox(role === 'admin' ? `ตั้ง ${t.name} เป็นแอดมิน?` : `ถอด ${t.name} จากแอดมิน?`,
+        role === 'admin' ? 'แอดมินจัดการบัญชีครูและตั้งค่ากลางของโรงเรียนได้' : 'จะเหลือสิทธิ์ครูทั่วไป', 'ยืนยัน'))) return;
+      run(() => db.setTeacher(t.id, { role }), 'เปลี่ยนบทบาทแล้ว');
+    }));
+    $('#s-save').onclick = () => run(() => db.saveSchool({ name: $('#s-name').value.trim() }), 'บันทึกชื่อโรงเรียนแล้ว');
+    $('#s-logo').onchange = async ev => {
+      const f = ev.target.files[0]; if (!f) return;
+      try { const data = await shrinkLogo(f); run(() => db.saveSchool({ logo: data }), 'บันทึกตรากลางแล้ว'); }
+      catch (err) { toast('ใช้รูปนี้ไม่ได้: ' + err.message); }
+    };
+    const sd = $('#s-logo-del'); if (sd) sd.onclick = () => run(() => db.saveSchool({ logo: null }), 'ลบตรากลางแล้ว');
   }
 
   // ------------------------------------------------------------------ start
