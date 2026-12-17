@@ -1307,114 +1307,163 @@
     return libs[url];
   }
 
-  /* รายงาน PDF ภาษาไทย: วาดแต่ละหน้าบน canvas (ฟอนต์ไทยถูกต้องเสมอ) แล้วรวมเป็น PDF A4
-     sections = [{ title, meta, columns: [{ h, w, align }], rows: [{ cells, muted, warn }], summary: [[label, value]], sign, landscape }] */
+  /* รายงาน PDF แบบทางการ: วาดแต่ละหน้าบน canvas (ฟอนต์ไทยถูกต้องเสมอ) แล้วรวมเป็น PDF A4
+     sections = [{ title, info: [[หัวข้อ, ค่า]], columns: [{ h, w, align, bold }], rows: [{ cells, muted }],
+                   summary: [[หัวข้อ, ค่า]], signers: [ตำแหน่ง], landscape, short }] */
+  const FONT_PDF = "'Sarabun', 'TH Sarabun New', " + FONT_TH;
+  const termText = t => { const m = String(t || '').match(/^\s*(\d)\s*\/\s*(\d{4})\s*$/); return m ? `ภาคเรียนที่ ${m[1]} ปีการศึกษา ${m[2]}` : t ? `ภาคเรียน ${t}` : ''; };
   async function makePdfReport(filename, sections) {
     const { jsPDF } = await loadLib(JSPDF_URL, () => window.jspdf, 'ตัวสร้าง PDF');
-    try { await Promise.all([document.fonts.load(`700 30px ${FONT_TH}`), document.fonts.load(`400 22px ${FONT_TH}`)]); } catch (err) { /* ฟอนต์สำรอง */ }
+    try { await Promise.all([document.fonts.load(`700 34px Sarabun`), document.fonts.load(`400 26px Sarabun`)]); } catch (err) { /* ฟอนต์สำรอง */ }
     const sc = db.school ? db.school() : {}, me = db.user() || {};
     const school = sc.name || me.school || '', logoSrc = sc.logo || me.logo;
+    const teacher = me.name && !/@/.test(me.name) ? me.name : '';
     let logo = null; if (logoSrc) { try { logo = await loadImg(logoSrc); } catch (err) { /* ไม่มีตรา */ } }
     const today = new Date().toLocaleDateString('th-TH', { year: 'numeric', month: 'long', day: 'numeric' });
+    const ROW = 46, FOOT = 110;
     const pages = [];
     for (const sec of sections) {
-      const land = !!sec.landscape, W = land ? 1754 : 1240, H = land ? 1240 : 1754, M = 70;
-      const headH = sec.columns.some(c => c.h.includes('\n')) ? 70 : 50, rowH = 42, top = 250;
-      const summaryH = (sec.summary ? 40 + Math.ceil(sec.summary.length / 2) * 38 : 0) + (sec.sign ? 170 : 0) + 30;
-      const cap = Math.floor((H - top - headH - 90) / rowH);
-      const chunks = []; for (let i = 0; i < Math.max(sec.rows.length, 1); i += cap) chunks.push(sec.rows.slice(i, i + cap));
-      if (H - 90 - (top + headH + chunks[chunks.length - 1].length * rowH) < summaryH) chunks.push(null);   // สรุปขึ้นหน้าใหม่
-      chunks.forEach((rows, pi) => pages.push({ sec, rows, land, W, H, M, headH, rowH, top, last: pi === chunks.length - 1, pi, pn: chunks.length }));
+      const land = !!sec.landscape, W = land ? 1754 : 1240, H = land ? 1240 : 1754, M = land ? 100 : 110;
+      const headH = sec.columns.some(c => c.h.includes('\n')) ? 78 : 54;
+      const infoRows = Math.ceil((sec.info || []).length / 2);
+      const top1 = (logo ? 200 : 70) + 160 + infoRows * 44 + 24, topN = 150;
+      const lastH = (sec.summary ? 70 + Math.ceil(sec.summary.length / 2) * 44 : 0) + (sec.signers ? 40 + Math.ceil(sec.signers.length / 2) * 175 : 0) + 20;
+      const capOf = top => Math.floor((H - FOOT - top - headH) / ROW);
+      const chunks = []; let i = 0, first = true;
+      do { const cap = capOf(first ? top1 : topN); chunks.push({ rows: sec.rows.slice(i, i + cap), top: first ? top1 : topN }); i += cap; first = false; } while (i < sec.rows.length);
+      const lc = chunks[chunks.length - 1];
+      if (H - FOOT - (lc.top + headH + Math.max(lc.rows.length, 1) * ROW) < lastH) chunks.push({ rows: null, top: topN });
+      chunks.forEach((c, pi) => pages.push({ sec, ...c, land, W, H, M, headH, last: pi === chunks.length - 1, pi, pn: chunks.length }));
     }
     let doc = null;
     pages.forEach((P, idx) => {
-      const { sec, W, H, M, headH, rowH, top } = P;
+      const { sec, W, H, M, headH } = P, tw = W - 2 * M;
       const cvs = document.createElement('canvas'); cvs.width = W; cvs.height = H;
       const g = cvs.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.textBaseline = 'middle';
-      const T = (s, x, y, size, bold, align = 'left', color = '#111', maxW = 0) => {
-        s = String(s ?? ''); let sz = size; g.font = `${bold ? 700 : 400} ${sz}px ${FONT_TH}`;
-        if (maxW) { while (sz > size * 0.72 && g.measureText(s).width > maxW) { sz -= 1; g.font = `${bold ? 700 : 400} ${sz}px ${FONT_TH}`; }
+      const T = (s, x, y, size, bold, align = 'left', color = '#000', maxW = 0) => {
+        s = String(s ?? ''); let sz = size; const f = () => { g.font = `${bold ? 700 : 400} ${sz}px ${FONT_PDF}`; }; f();
+        if (maxW) { while (sz > size * 0.75 && g.measureText(s).width > maxW) { sz -= 1; f(); }
           while (s.length > 1 && g.measureText(s).width > maxW) s = s.slice(0, -2) + '…'; }
-        g.fillStyle = color; g.textAlign = align; g.fillText(s, x, y);
+        g.fillStyle = color; g.textAlign = align; g.fillText(s, x, y); return g.measureText(s).width;
       };
-      // หัวกระดาษ
-      if (logo) { const S = 96, k = S / Math.max(logo.width, logo.height); g.drawImage(logo, M, 50, logo.width * k, logo.height * k); }
-      if (school) T(school, W / 2, 78, 28, true, 'center');
-      T(sec.title, W / 2, 128, 32, true, 'center', '#111', W - 2 * M - 220);
-      (sec.meta || []).slice(0, 2).forEach((m, i) => T(m, W / 2, 172 + i * 34, 23, false, 'center', '#444', W - 2 * M));
-      // ตาราง
-      const tw = W - 2 * M, tot = sec.columns.reduce((a, c) => a + c.w, 0);
-      const xs = []; let x = M; sec.columns.forEach(c => { xs.push(x); x += (c.w / tot) * tw; }); xs.push(M + tw);
-      const cellX = (i, al) => (al === 'center' ? (xs[i] + xs[i + 1]) / 2 : al === 'right' ? xs[i + 1] - 10 : xs[i] + 10);
-      let y = top;
-      if (P.rows) {
-        g.fillStyle = '#E8F3EC'; g.fillRect(M, y, tw, headH);
-        sec.columns.forEach((c, i) => { const ls = c.h.split('\n'); ls.forEach((l, k) => T(l, cellX(i, 'center'), y + headH / 2 + (k - (ls.length - 1) / 2) * 26, k ? 19 : 21, !k, 'center', k ? '#444' : '#111', xs[i + 1] - xs[i] - 8)); });
-        y += headH;
-        P.rows.forEach((r, ri) => {
-          if (r.warn) { g.fillStyle = '#FFF4E5'; g.fillRect(M, y, tw, rowH); } else if (ri % 2) { g.fillStyle = '#F7F7F8'; g.fillRect(M, y, tw, rowH); }
-          r.cells.forEach((v, i) => { const al = sec.columns[i].align || 'left'; T(v, cellX(i, al), y + rowH / 2, 21, sec.columns[i].bold, al, r.muted ? '#888' : '#111', xs[i + 1] - xs[i] - 14); });
-          y += rowH;
+      const hline = (x1, x2, y, w = 1, dash) => { g.save(); g.strokeStyle = '#000'; g.lineWidth = w; if (dash) g.setLineDash(dash); g.beginPath(); g.moveTo(x1, y); g.lineTo(x2, y); g.stroke(); g.restore(); };
+      if (P.pi === 0) {                                  // หัวกระดาษเต็ม (หน้าแรกของแต่ละห้อง)
+        let y = 70;
+        if (logo) { const S = 120, k = S / Math.max(logo.width, logo.height); g.drawImage(logo, W / 2 - logo.width * k / 2, 55, logo.width * k, logo.height * k); y = 200; }
+        T(sec.title, W / 2, y + 10, 40, true, 'center');
+        if (school) T(school, W / 2, y + 60, 32, true, 'center');
+        if (sec.term) T(termText(sec.term), W / 2, y + 104, 29, false, 'center');
+        hline(M, W - M, y + 138, 2.2); hline(M, W - M, y + 144, 0.8);
+        (sec.info || []).forEach(([k, v], i) => {               // ข้อมูลรายวิชา 2 คอลัมน์ แบบเส้นประให้กรอก
+          const cx = M + (i % 2) * (tw / 2), cy = y + 182 + Math.floor(i / 2) * 44, colEnd = cx + tw / 2 - 30;
+          const lw = T(k, cx, cy, 27, true);
+          hline(cx + lw + 10, colEnd, cy + 16, 1, [2, 4]);
+          T(v, cx + lw + 20, cy - 2, 27, false, 'left', '#000', colEnd - cx - lw - 24);
         });
-        if (!P.rows.length) { T('ไม่มีข้อมูล', W / 2, y + rowH / 2, 21, false, 'center', '#888'); y += rowH; }
-        g.strokeStyle = '#9CA3AF'; g.lineWidth = 1;
-        for (let yy = top; yy <= y + 0.5; yy += yy === top ? headH : rowH) { g.beginPath(); g.moveTo(M, yy); g.lineTo(M + tw, yy); g.stroke(); }
-        xs.forEach(xx => { g.beginPath(); g.moveTo(xx, top); g.lineTo(xx, y); g.stroke(); });
+      } else {
+        T(`${sec.title} (ต่อ)`, M, 80, 27, true); T(sec.short || '', W - M, 80, 25, false, 'right', '#000', tw / 2);
+        hline(M, W - M, 108, 1.2);
+      }
+      // ตาราง
+      let y = P.top;
+      if (P.rows) {
+        const tot = sec.columns.reduce((a, c) => a + c.w, 0), xs = []; let x = M;
+        sec.columns.forEach(c => { xs.push(x); x += (c.w / tot) * tw; }); xs.push(M + tw);
+        const cx = (i, al) => (al === 'center' ? (xs[i] + xs[i + 1]) / 2 : al === 'right' ? xs[i + 1] - 12 : xs[i] + 12);
+        g.fillStyle = '#EDEDED'; g.fillRect(M, y, tw, headH);
+        sec.columns.forEach((c, i) => { const ls = c.h.split('\n');
+          ls.forEach((l, k) => T(l, cx(i, 'center'), y + headH / 2 + (k - (ls.length - 1) / 2) * 30, k ? 22 : 26, !k, 'center', '#000', xs[i + 1] - xs[i] - 10)); });
+        const y0 = y; y += headH;
+        P.rows.forEach(r => {
+          r.cells.forEach((v, i) => { const c = sec.columns[i], al = c.align || 'left';
+            T(v, cx(i, al), y + ROW / 2, 26, c.bold && !r.muted, al, r.muted ? '#555' : '#000', xs[i + 1] - xs[i] - 18); });
+          y += ROW; hline(M, M + tw, y, 0.8);
+        });
+        if (!P.rows.length) { T('— ไม่มีข้อมูล —', W / 2, y + ROW / 2, 26, false, 'center', '#555'); y += ROW; }
+        g.strokeStyle = '#000'; g.lineWidth = 0.8; xs.slice(1, -1).forEach(xx => { g.beginPath(); g.moveTo(xx, y0); g.lineTo(xx, y); g.stroke(); });
+        hline(M, M + tw, y0 + headH, 1.4); g.lineWidth = 1.8; g.strokeRect(M, y0, tw, y - y0);
       }
       if (P.last) {
-        y += 36;
-        if (sec.summary) {
-          sec.summary.forEach(([k, v], i) => { const cx = M + (i % 2) * (tw / 2), cy = y + Math.floor(i / 2) * 38;
-            T(k, cx, cy, 22, false, 'left', '#444'); T(v, cx + 230, cy, 22, true); });
-          y += Math.ceil(sec.summary.length / 2) * 38 + 20;
+        y += 34;
+        if (sec.summary) {                                         // ตารางสรุปผล 4 ช่อง
+          T(sec.summaryTitle || 'สรุปผล', M, y + 6, 28, true); y += 30;
+          const n = Math.ceil(sec.summary.length / 2), y0 = y, cw = [0.3, 0.2, 0.3, 0.2].map(f => f * tw);
+          sec.summary.forEach(([k, v], i) => {
+            const col = Math.floor(i / n), row = i % n, bx = M + col * (cw[0] + cw[1]), by = y0 + row * 44;
+            g.fillStyle = '#F4F4F4'; g.fillRect(bx, by, cw[0], 44);
+            T(k, bx + 12, by + 22, 25, false, 'left', '#000', cw[0] - 20); T(v, bx + cw[0] + cw[1] / 2, by + 22, 25, true, 'center', '#000', cw[1] - 12);
+          });
+          g.strokeStyle = '#000'; g.lineWidth = 0.8;
+          for (let r = 1; r < n; r++) hline(M, M + tw, y0 + r * 44, 0.8);
+          let xx = M; cw.slice(0, 3).forEach(w => { xx += w; g.beginPath(); g.moveTo(xx, y0); g.lineTo(xx, y0 + n * 44); g.stroke(); });
+          g.lineWidth = 1.6; g.strokeRect(M, y0, tw, n * 44);
+          y = y0 + n * 44 + 30;
         }
-        if (sec.sign) {
-          const sx = W - M - 520;
-          T('ลงชื่อ ...................................................... ครูผู้สอน', sx, y + 50, 22);
-          T(`( ${me.name && !/@/.test(me.name) ? me.name : '......................................................'} )`, sx + 260, y + 96, 22, false, 'center');
-          T(`วันที่ ${today}`, sx + 260, y + 140, 20, false, 'center', '#444');
+        if (sec.signers) {                                          // ลงนาม: 2 ช่องต่อแถว ช่องสุดท้ายกึ่งกลาง
+          sec.signers.forEach((role, i) => {
+            const rowsN = Math.ceil(sec.signers.length / 2), row = Math.floor(i / 2), alone = i === sec.signers.length - 1 && sec.signers.length % 2;
+            const bx = alone ? W / 2 : M + (i % 2 ? tw * 0.75 : tw * 0.25), by = y + 40 + row * 175;
+            T('ลงชื่อ .............................................', bx, by, 27, false, 'center');
+            T(`( ${i === 0 && teacher ? teacher : '.............................................'} )`, bx, by + 46, 27, false, 'center');
+            T(role, bx, by + 90, 27, false, 'center');
+          });
         }
       }
-      T(`${sec.title}${P.pn > 1 ? ` · หน้า ${P.pi + 1}/${P.pn}` : ''}`, M, H - 45, 17, false, 'left', '#888', W / 2);
-      T(`พิมพ์เมื่อ ${today} · หน้า ${idx + 1}/${pages.length}`, W - M, H - 45, 17, false, 'right', '#888');
+      hline(M, W - M, H - 78, 0.8);
+      T(`ออกรายงานเมื่อวันที่ ${today}`, M, H - 52, 21, false, 'left', '#333');
+      T(`หน้า ${idx + 1} / ${pages.length}`, W - M, H - 52, 21, false, 'right', '#333');
       const o = P.land ? 'landscape' : 'portrait';
       if (!doc) doc = new jsPDF({ orientation: o, unit: 'mm', format: 'a4', compress: true }); else doc.addPage('a4', o);
-      doc.addImage(cvs.toDataURL('image/jpeg', 0.88), 'JPEG', 0, 0, P.land ? 297 : 210, P.land ? 210 : 297, undefined, 'FAST');
+      doc.addImage(cvs.toDataURL('image/jpeg', 0.9), 'JPEG', 0, 0, P.land ? 297 : 210, P.land ? 210 : 297, undefined, 'FAST');
     });
     doc.save(filename);
   }
   const pctTxt = (a, b) => (b ? fmt(Math.round((1000 * a) / b) / 10) : '0');
   const stat = list => { const v = list.map(Number); if (!v.length) return null;
-    return { n: v.length, mean: v.reduce((a, b) => a + b, 0) / v.length, max: Math.max(...v), min: Math.min(...v) }; };
+    const mean = v.reduce((a, b) => a + b, 0) / v.length;
+    return { n: v.length, mean, max: Math.max(...v), min: Math.min(...v), sd: Math.sqrt(v.reduce((a, b) => a + (b - mean) ** 2, 0) / v.length) }; };
+  const SIGNERS = ['ครูผู้สอน', 'หัวหน้ากลุ่มสาระการเรียนรู้', 'รองผู้อำนวยการกลุ่มบริหารวิชาการ'];
+  const teacherName = () => { const n = (db.user() || {}).name || ''; return /@/.test(n) ? '' : n; };
+  const PASS = 0.5;                                   // เกณฑ์ผ่านร้อยละ 50
 
-  /* PDF ผลสอบ 1 การสอบ: หน้าละห้อง (รวมคนในทะเบียนที่ยังไม่มีผล) + หน้าสรุปทุกห้อง */
+  /* PDF ผลสอบ 1 การสอบ: หน้าละห้อง (รวมคนในทะเบียนที่ไม่มีคะแนน) + หน้าสรุปทุกห้อง */
   async function examPdf(e, subs) {
-    const R = byRoom(subs, e), maxScore = subs.length ? +subs[0].max_score : e.num_questions;
-    const sets = e.num_sets > 1;
-    const cols = [{ h: 'เลขที่', w: 7, align: 'center' }, { h: 'รหัส', w: 11, align: 'center' }, { h: 'ชื่อ-สกุล', w: 36 },
-      ...(sets ? [{ h: 'ชุด', w: 6, align: 'center' }] : []), { h: `คะแนน\nเต็ม ${fmt(maxScore)}`, w: 10, align: 'center', bold: true },
-      { h: 'ร้อยละ', w: 9, align: 'center' }, { h: 'หมายเหตุ', w: 17 }];
-    const meta = [[e.subject, e.subject_code && `รหัสวิชา ${e.subject_code}`, e.name].filter(Boolean).join(' · '),
-      e.term ? `ภาคเรียน ${e.term}` : ''].filter(Boolean);
+    const R = byRoom(subs, e), full = subs.length ? +subs[0].max_score : e.num_questions, sets = e.num_sets > 1;
+    const cols = [{ h: 'เลขที่', w: 7, align: 'center' }, { h: 'เลขประจำตัว', w: 13, align: 'center' }, { h: 'ชื่อ - นามสกุล', w: sets ? 32 : 36 },
+      ...(sets ? [{ h: 'ชุด', w: 6, align: 'center' }] : []), { h: `คะแนนที่ได้\n(เต็ม ${fmt(full)})`, w: 13, align: 'center', bold: true },
+      { h: 'ร้อยละ', w: 10, align: 'center' }, { h: 'หมายเหตุ', w: 17, align: 'center' }];
+    const base = [['รายวิชา', e.subject || e.name], ['รหัสวิชา', e.subject_code || '-'], ['การสอบ', e.name]];
+    const passN = l => l.filter(s => +s.score >= full * PASS).length;
     const secs = R.map(([room, list]) => {
       const have = new Set(list.map(s => sidKey(s.student_id)));
       const miss = room ? [...ROSTER.values()].filter(x => normRoom(x.class_name) === room && !have.has(sidKey(x.student_id))) : [];
       const rows = [...list.map(s => ({ id: s.student_id, s })), ...miss.map(x => ({ id: x.student_id, s: null }))]
-        .sort((a, b) => bySeat(a.id, b.id)).map(({ id, s }) => ({
-          muted: !s, warn: s && s.needs_review,
-          cells: [numOf(id) ?? '', id, nameOf(id), ...(sets ? [s ? s.exam_set : ''] : []), s ? fmt(s.score) : '–', s ? pctTxt(s.score, s.max_score) : '',
-            !s ? 'ไม่มีผลสอบ' : s.needs_review ? 'รอครูตรวจบางข้อ' : ''] }));
-      const st = stat(list.map(s => s.score));
-      return { title: `ผลการสอบ ${room || 'ไม่ระบุห้อง'}`, meta, columns: cols, rows, sign: true,
-        summary: [['สอบแล้ว', `${list.length} คน${miss.length ? ` (ขาด ${miss.length})` : ''}`], ['คะแนนเฉลี่ย', st ? `${fmt(st.mean)} (${pctTxt(st.mean, maxScore)}%)` : '–'],
-          ['สูงสุด', st ? fmt(st.max) : '–'], ['ต่ำสุด', st ? fmt(st.min) : '–']] };
+        .sort((a, b) => bySeat(a.id, b.id)).map(({ id, s }) => ({ muted: !s,
+          cells: [numOf(id) ?? '', id, nameOf(id), ...(sets ? [s ? s.exam_set : ''] : []), s ? fmt(s.score) : '-', s ? pctTxt(s.score, s.max_score) : '-',
+            !s ? 'ไม่มีคะแนน' : s.needs_review ? 'รอตรวจ' : ''] }));
+      const st = stat(list.map(s => s.score)), p = passN(list);
+      return { title: 'แบบรายงานผลการสอบ', term: e.term, short: `ชั้น ${room || '-'} · ${e.subject || ''} ${e.name}`,
+        info: [...base, ['ชั้น', room || 'ไม่ระบุ'], ['คะแนนเต็ม', `${fmt(full)} คะแนน`], ['ครูผู้สอน', teacherName()]],
+        columns: cols, rows, signers: SIGNERS, summaryTitle: 'สรุปผลการสอบ',
+        summary: [['จำนวนนักเรียนทั้งหมด', `${list.length + miss.length} คน`], ['เข้าสอบ / มีคะแนน', `${list.length} คน`], ['ไม่มีคะแนน', `${miss.length} คน`],
+          ['คะแนนเฉลี่ย', st ? fmt(st.mean) : '-'], ['ร้อยละเฉลี่ย', st ? pctTxt(st.mean, full) : '-'],
+          ['ส่วนเบี่ยงเบนมาตรฐาน', st ? fmt(st.sd) : '-'], ['คะแนนสูงสุด', st ? fmt(st.max) : '-'], ['คะแนนต่ำสุด', st ? fmt(st.min) : '-'],
+          [`ผ่านเกณฑ์ (ร้อยละ ${PASS * 100} ขึ้นไป)`, `${p} คน (${pctTxt(p, list.length)}%)`], ['ไม่ผ่านเกณฑ์', `${list.length - p} คน`]] };
     });
-    if (R.length > 1) secs.unshift({ title: 'สรุปผลการสอบทุกห้อง', meta, sign: false,
-      columns: [{ h: 'ห้อง', w: 20, align: 'center' }, { h: 'จำนวน', w: 12, align: 'center' }, { h: 'เฉลี่ย', w: 14, align: 'center' },
-        { h: 'ร้อยละ', w: 12, align: 'center' }, { h: 'สูงสุด', w: 12, align: 'center' }, { h: 'ต่ำสุด', w: 12, align: 'center' }],
-      rows: R.map(([room, l]) => { const st = stat(l.map(s => s.score)); return { cells: [room || 'ไม่ระบุห้อง', l.length, fmt(st.mean), pctTxt(st.mean, maxScore), fmt(st.max), fmt(st.min)] }; }),
-      summary: (() => { const st = stat(subs.map(s => s.score)); return [['รวมทุกห้อง', `${st.n} คน`], ['เฉลี่ยรวม', `${fmt(st.mean)} (${pctTxt(st.mean, maxScore)}%)`]]; })() });
-    await makePdfReport(`${safeName(examLabel(e))}_รายห้อง.pdf`, secs);
+    if (R.length > 1) {
+      const all = stat(subs.map(s => s.score)), p = passN(subs);
+      secs.unshift({ title: 'สรุปผลการสอบรายห้อง', term: e.term, short: `${e.subject || ''} ${e.name}`,
+        info: [...base, ['จำนวนห้อง', `${R.length} ห้อง`], ['คะแนนเต็ม', `${fmt(full)} คะแนน`], ['ครูผู้สอน', teacherName()]],
+        columns: [{ h: 'ชั้น', w: 14, align: 'center' }, { h: 'เข้าสอบ\n(คน)', w: 11, align: 'center' }, { h: 'คะแนน\nเฉลี่ย', w: 11, align: 'center', bold: true },
+          { h: 'ร้อยละ\nเฉลี่ย', w: 11, align: 'center' }, { h: 'S.D.', w: 10, align: 'center' }, { h: 'สูงสุด', w: 10, align: 'center' },
+          { h: 'ต่ำสุด', w: 10, align: 'center' }, { h: `ผ่านเกณฑ์\n(คน / ร้อยละ)`, w: 16, align: 'center' }],
+        rows: R.map(([room, l]) => { const st = stat(l.map(s => s.score)), q = passN(l);
+          return { cells: [room || 'ไม่ระบุ', l.length, fmt(st.mean), pctTxt(st.mean, full), fmt(st.sd), fmt(st.max), fmt(st.min), `${q} / ${pctTxt(q, l.length)}`] }; }),
+        signers: SIGNERS, summaryTitle: 'สรุปรวมทุกห้อง',
+        summary: [['เข้าสอบรวม', `${all.n} คน`], ['คะแนนเฉลี่ยรวม', `${fmt(all.mean)} (${pctTxt(all.mean, full)}%)`],
+          ['คะแนนสูงสุด', fmt(all.max)], ['คะแนนต่ำสุด', fmt(all.min)], [`ผ่านเกณฑ์ร้อยละ ${PASS * 100}`, `${p} คน (${pctTxt(p, all.n)}%)`], ['ส่วนเบี่ยงเบนมาตรฐาน', fmt(all.sd)]] });
+    }
+    await makePdfReport(`รายงานผลการสอบ_${safeName(examLabel(e))}.pdf`, secs);
   }
 
   /* ข้อมูลสมุดคะแนนของห้อง (ใช้ทั้งหน้าจอ / Excel / PDF) */
@@ -1437,14 +1486,20 @@
   }
   function gradebookSection(g) {
     const { exams, rows, maxOf, maxTotal } = gradebookData(g);
-    const many = exams.length > 3;
-    return { title: `สมุดคะแนน ${g.c || 'ไม่ระบุห้อง'}`, meta: [g.t ? `ภาคเรียน ${g.t}` : '', `${exams.length} การสอบ · ${rows.length} คน`].filter(Boolean),
-      landscape: many, sign: true,
-      columns: [{ h: 'เลขที่', w: 6, align: 'center' }, { h: 'รหัส', w: 9, align: 'center' }, { h: 'ชื่อ-สกุล', w: many ? 24 : 30 },
-        ...exams.map(e => ({ h: `${e.subject || e.name}\n${e.subject ? e.name + ' · ' : ''}เต็ม ${fmt(maxOf(e))}`, w: 10, align: 'center' })),
-        { h: `รวม\nเต็ม ${fmt(maxTotal)}`, w: 9, align: 'center', bold: true }, { h: 'ร้อยละ', w: 8, align: 'center' }],
-      rows: rows.map(r => ({ muted: r.missing === exams.length, cells: [numOf(r.sid) ?? '', r.sid, nameOf(r.sid), ...r.sc.map(s => (s ? fmt(s.score) : '–')), fmt(r.total), fmt(r.pct)] })),
-      summary: [['นักเรียน', `${rows.length} คน`], ['เฉลี่ยรวม', rows.length ? `${fmt(rows.reduce((a, r) => a + r.pct, 0) / rows.length)}%` : '–']] };
+    const many = exams.length > 3, pcts = rows.filter(r => r.missing < exams.length).map(r => r.pct), st = stat(pcts);
+    const p = pcts.filter(x => x >= PASS * 100).length;
+    return { title: 'แบบบันทึกคะแนนรวมรายห้อง', term: g.t, short: `ชั้น ${g.c || '-'}`, landscape: many,
+      info: [['ชั้น', g.c || 'ไม่ระบุ'], ['จำนวนนักเรียน', `${rows.length} คน`], ['จำนวนการสอบ', `${exams.length} ครั้ง`], ['คะแนนเต็มรวม', `${fmt(maxTotal)} คะแนน`],
+        ['ครูผู้สอน', teacherName()], ['รายวิชา', [...new Set(exams.map(e => e.subject).filter(Boolean))].join(', ') || '-']],
+      columns: [{ h: 'เลขที่', w: 6, align: 'center' }, { h: 'เลขประจำตัว', w: 10, align: 'center' }, { h: 'ชื่อ - นามสกุล', w: many ? 24 : 30 },
+        ...exams.map(e => ({ h: `${e.subject || e.name}
+${e.subject ? e.name + ' ' : ''}(${fmt(maxOf(e))})`, w: 10, align: 'center' })),
+        { h: `รวม
+(${fmt(maxTotal)})`, w: 9, align: 'center', bold: true }, { h: 'ร้อยละ', w: 8, align: 'center' }],
+      rows: rows.map(r => ({ muted: r.missing === exams.length, cells: [numOf(r.sid) ?? '', r.sid, nameOf(r.sid), ...r.sc.map(s => (s ? fmt(s.score) : '-')), r.missing === exams.length ? '-' : fmt(r.total), r.missing === exams.length ? '-' : fmt(r.pct)] })),
+      signers: SIGNERS, summaryTitle: 'สรุปผล',
+      summary: [['จำนวนนักเรียน', `${rows.length} คน`], ['มีคะแนนอย่างน้อย 1 ครั้ง', `${pcts.length} คน`], ['ร้อยละเฉลี่ย', st ? fmt(st.mean) : '-'],
+        ['ร้อยละสูงสุด / ต่ำสุด', st ? `${fmt(st.max)} / ${fmt(st.min)}` : '-'], [`ผ่านเกณฑ์ร้อยละ ${PASS * 100}`, `${p} คน`], ['ไม่ผ่านเกณฑ์', `${pcts.length - p} คน`]] };
   }
 
   /* นำเข้ารายชื่อจาก PDF: มีตัวหนังสือ → อ่านตรง ๆ · เป็นภาพสแกน → แปลงหน้าเป็นภาพแล้ว OCR */
