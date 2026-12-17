@@ -185,3 +185,7 @@ table.gradebook tbody tr:nth-child(even) td { background: #FAFAFB; }
 }
 @media (min-width: 1200px) { body.wide .list.grid2 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .room-head { margin: 10px 2px 4px; padding-bottom: 4px; border-bottom: 1px solid var(--line, #E5E7EB); }
+.warn-row td { background: #FFF7ED; }
+table.edit input { min-height: 36px; padding: 4px 8px; font-size: 15px; }
+details.missing { margin: 2px 2px 8px; } details.missing summary { color: var(--warn); cursor: pointer; }
+table.gradebook td.nm { white-space: nowrap; text-align: left; }
