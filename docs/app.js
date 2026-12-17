@@ -142,7 +142,8 @@
       </form>
       <button class="link" id="forgot" type="button">ลืมรหัสผ่าน?</button>
       <div class="grow"></div>
-      <p class="muted" style="text-align:center">ยังไม่มีบัญชี? <a href="#/signup"><b>สมัครสมาชิก</b></a></p>`;
+      <p class="muted" style="text-align:center">ยังไม่มีบัญชี? <a href="#/signup"><b>สมัครสมาชิก</b></a></p>
+      <p class="muted small" style="text-align:center"><a href="privacy.html">นโยบายความเป็นส่วนตัว</a> · <a href="terms.html">เงื่อนไขการใช้งาน</a></p>`;
     const f = $('#f'), err = $('#err');
     wireGoogle(err);
     f.onsubmit = async ev => {
@@ -169,7 +170,7 @@
         <label class="f">อีเมล<input type="email" name="email" autocomplete="email" placeholder="teacher@school.ac.th" required></label>
         <label class="f">รหัสผ่าน<input type="password" name="password" autocomplete="new-password" placeholder="อย่างน้อย 8 ตัว" required></label>
         <label class="row small" style="align-items:flex-start;color:#374151"><input type="checkbox" name="ok" style="width:22px;height:22px;margin:0;flex:none;accent-color:var(--blue)">
-          ยอมรับเงื่อนไขการใช้งาน และจะใช้ข้อมูลนักเรียนเพื่อการตรวจข้อสอบเท่านั้น (PDPA)</label>
+          ยอมรับ<a href="terms.html" target="_blank">เงื่อนไขการใช้งาน</a> และ<a href="privacy.html" target="_blank">นโยบายความเป็นส่วนตัว</a> จะใช้ข้อมูลนักเรียนเพื่อการตรวจข้อสอบเท่านั้น (PDPA)</label>
         <div id="err" class="err hidden"></div>
         <button class="btn" type="submit">สร้างบัญชี</button>
       </form>
