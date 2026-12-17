@@ -570,27 +570,29 @@
       line(lx, xEnd, y + 6);
       if (value) t(value, lx + 8, y - 2, size, false);
     };
-    // แถวบน: ตรา + ชื่อกระดาษ + วิชา/รหัสวิชา
+    // แถวบน (y 36-170): ตรา + ชื่อกระดาษ + ชื่อโรงเรียน / วิชา + รหัสวิชา
+    //   ตราห่างมุมดำซ้ายบน ≥ 25px และชื่อกระดาษจบก่อนแถบดำกลาง (x 490) ไม่ให้กวนการหากระดาษ
     let tx = 120;
     const sc = db.school ? db.school() : {};
     profile = { ...(profile || {}), logo: sc.logo || (profile && profile.logo), school: sc.name || (profile && profile.school) };
     if (profile && profile.logo) {
-      try { const im = await loadImg(profile.logo); const S = 94, s = S / Math.max(im.width, im.height);   // ตรา y 94-188 ไม่ชนป้ายรหัสนักเรียน
-        g.drawImage(im, 112 + (S - im.width * s) / 2, 94 + (S - im.height * s) / 2, im.width * s, im.height * s); tx = 226; } catch (err) { /* ข้ามตรา */ }
+      try { const im = await loadImg(profile.logo); const S = 84, s = S / Math.max(im.width, im.height);
+        g.drawImage(im, 118 + (S - im.width * s) / 2, 34 + (S - im.height * s) / 2, im.width * s, im.height * s); tx = 214; } catch (err) { /* ข้ามตรา */ }
     }
-    t('กระดาษคำตอบ', tx, 150, 50, true);
-    if (profile && profile.school) {
-      g.font = `700 50px ${FONT_TH}`; const sx = tx + g.measureText('กระดาษคำตอบ').width + 24;
-      let size = 28; g.font = `400 ${size}px ${FONT_TH}`;
-      while (size > 16 && g.measureText(profile.school).width > 1140 - sx) { size -= 2; g.font = `400 ${size}px ${FONT_TH}`; }
-      t(profile.school, sx, 148, size, false);
-    }
-    field('วิชา', e.subject || '', tx, 820, 204, 27);
-    field('รหัสวิชา', e.subject_code || '', 840, 1140, 204, 27);
-    // ป้ายรหัสนักเรียน / ชุด / หัวคอลัมน์ ก ข ค ง
+    const fit = (str, bold, size, maxW) => { g.font = `${bold ? 700 : 400} ${size}px ${FONT_TH}`;
+      while (size > 14 && g.measureText(str).width > maxW) { size -= 1; g.font = `${bold ? 700 : 400} ${size}px ${FONT_TH}`; } return size; };
+    t('กระดาษคำตอบ', tx, 104, fit('กระดาษคำตอบ', true, 44, 470 - tx), true);       // จบก่อนแถบดำ (x 490)
+    if (profile && profile.school) t(profile.school, 1140, 102, fit(profile.school, false, 26, 1140 - 770), false, 'right');  // ขวาของแถบดำ
+    field('วิชา', e.subject || '', tx, 820, 158, 26);
+    field('รหัสวิชา', e.subject_code || '', 840, 1140, 158, 26);
+    // รหัสนักเรียน: ป้าย + ช่องเขียนตัวเลขหลักละช่อง เหนือวงฝน
     const idb = L.idBubbles;
-    if (idb.length) t('รหัสนักเรียน', idb[0][0][0] - r, L.idTop - 22, 23, true);
-    if (L.examSets.length) t('ชุด', L.setBubbles[0][0], L.idTop - 22, 23, true, 'center');
+    if (idb.length) {
+      t('รหัสนักเรียน (เขียนแล้วฝน)', idb[0][0][0] - r, 192, 21, true);
+      g.lineWidth = 2;
+      idb.forEach(col => { const x = col[0][0]; g.strokeRect(x - 18, 202, 36, 36); });
+    }
+    if (L.examSets.length) { t('ชุด', L.setBubbles[0][0], 192, 21, true, 'center'); g.lineWidth = 2; g.strokeRect(L.setBubbles[0][0] - 18, 202, 36, 36); }
     const qb = L.questionBubbles;
     for (let col = 0; col < L.numColumns; col++) {
       const first = col * L.questionsPerColumn; if (first >= L.numQuestions) break;
