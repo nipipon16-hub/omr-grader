@@ -2,7 +2,9 @@
    ผลลัพธ์: [{ student_id, name, class_name, number, warn? }] */
 (function (root) {
   const TH_DIGITS = '๐๑๒๓๔๕๖๗๘๙';
-  const toArabic = s => String(s ?? '').replace(/[๐-๙]/g, d => TH_DIGITS.indexOf(d));
+  /* ฟอนต์ไทยใน PDF จาก Word (เช่น TH Sarabun) มักใช้รหัสพิเศษ U+F700–F71A แทนสระ/วรรณยุกต์ */
+  const PUA = 'ฐิีึื่้๊๋์่้๊๋์ญัํ็่้๊๋์ฺุู';
+  const toArabic = s => String(s ?? '').replace(/[\uF700-\uF71A]/g, c => PUA[c.charCodeAt(0) - 0xF700]).replace(/[๐-๙]/g, d => TH_DIGITS.indexOf(d));
   // ํา (นิคหิต+สระอา) → ำ, ลบวรรณยุกต์ซ้ำ
   const clean = s => toArabic(s).normalize('NFC').replace(/\u0E4D\u0E32/g, '\u0E33').replace(/([\u0E48-\u0E4B])\1+/g, '$1').replace(/\s+/g, ' ').trim();
 
@@ -12,6 +14,8 @@
     let m = t.match(/(มัธยมศึกษาปีที่|ประถมศึกษาปีที่|ม\.?|ป\.?)\s*(\d{1,2})\s*(?:\/|ห้อง(?:ที่)?)\s*(\d{1,2})/);
     if (m) return `${m[1][0] === 'ป' ? 'ป' : 'ม'}.${+m[2]}/${+m[3]}`;
     if (loose && (m = t.match(/^(\d)\s*\/\s*(\d{1,2})$/))) return `ม.${+m[1]}/${+m[2]}`;
+    // OCR อ่าน "/" เพี้ยนเป็น 7 1 l | เช่น "ปีที่ 2710" = 2/10
+    if ((m = t.match(/(มัธยมศึกษาปีที่|ประถมศึกษาปีที่)\s*([1-6])\s*[7|lI1]\s*(\d{1,2})(?!\d)/))) return `${m[1][0] === 'ป' ? 'ป' : 'ม'}.${+m[2]}/${+m[3]}`;
     return '';
   }
   const isThai = s => /[ก-๛]/.test(s);
@@ -96,7 +100,7 @@
       if (!line) continue;
       const ids = [...line.matchAll(/(?<![\d])(\d{4,12})(?![\d])/g)];
       if (!ids.length) { cls = classFrom(line) || cls; continue; }
-      if (/ปีการศึกษา|ภาคเรียน/.test(line) && !isThai(line.slice(ids[0].index + ids[0][0].length))) { cls = classFrom(line) || cls; continue; }
+      if (/ปีการศึกษา|ภาคเรียนที่|รายชื่อนักเรียน|ศึกษาปีที่/.test(line)) { cls = classFrom(line) || cls; continue; }   // บรรทัดหัวกระดาษ
       const idm = ids[0], before = line.slice(0, idm.index), after = line.slice(idm.index + idm[0].length);
       const nm = before.match(/(\d{1,3})\s*[.)]?\s*$/) || before.match(/^\s*(\d{1,3})\b/);
       let name = after.replace(/\d+/g, ' ');
@@ -126,6 +130,24 @@
     return rows;
   }
 
-  const api = { classFrom, fromTable, fromLines, toArabic, TITLE };
+  /* ข้อความจาก pdf.js (getTextContent().items) → แถว/ช่อง ตามตำแหน่งบนหน้า */
+  function pdfItemsToRows(items) {
+    const its = items.filter(i => i.str && i.str.trim()).map(i => ({ s: i.str, x: i.transform[4], y: i.transform[5], w: i.width, h: Math.abs(i.transform[3]) || 10 }));
+    const lines = [];
+    for (const it of its.sort((a, b) => b.y - a.y)) {
+      const L = lines.find(l => Math.abs(l.y - it.y) < Math.max(l.h, it.h) * 0.45);
+      if (L) L.items.push(it); else lines.push({ y: it.y, h: it.h, items: [it] });
+    }
+    return lines.sort((a, b) => b.y - a.y).map(l => {
+      const cells = []; let cur = null;
+      for (const it of l.items.sort((a, b) => a.x - b.x)) {
+        const gap = cur ? it.x - (cur.x + cur.w) : Infinity;
+        if (gap < it.h * 0.9) { cur.s += (gap > it.h * 0.15 ? ' ' : '') + it.s; cur.w = it.x + it.w - cur.x; }
+        else { cur = { ...it }; cells.push(cur); }
+      }
+      return cells.map(c => c.s.trim());
+    });
+  }
+  const api = { classFrom, fromTable, fromLines, toArabic, TITLE, pdfItemsToRows };
   if (typeof module !== 'undefined') module.exports = api; else root.Roster = api;
 })(typeof window !== 'undefined' ? window : globalThis);
