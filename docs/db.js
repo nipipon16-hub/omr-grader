@@ -17,7 +17,7 @@
       const u = data.session && data.session.user;
       if (!u) { profile = null; return null; }
       const p = await sb.from('profiles').select('*').eq('id', u.id).maybeSingle();
-      profile = { id: u.id, email: u.email, name: (p.data && p.data.name) || u.email, school: (p.data && p.data.school) || '' };
+      profile = { id: u.id, email: u.email, name: (p.data && p.data.name) || u.email, school: (p.data && p.data.school) || '', logo: (p.data && p.data.logo) || null };
       return profile;
     }
 
@@ -97,7 +97,7 @@
       async init() {
         const uid = get('omr_demo_session', null), users = get('omr_demo_users', {});
         const u = Object.values(users).find(x => x.id === uid);
-        profile = u ? { id: u.id, email: u.email, name: u.name, school: u.school } : null;
+        profile = u ? { id: u.id, email: u.email, name: u.name, school: u.school, logo: u.logo || null } : null;
         return profile;
       },
       user: () => profile,

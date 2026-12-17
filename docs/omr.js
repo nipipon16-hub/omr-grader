@@ -100,8 +100,9 @@
   }
   const codeOf = id => id & 0xFFFF;
 
-  function renderSheet(L, title = 'ANSWER SHEET', examId = null) {
-    const BLACK = new cv.Scalar(0);
+  /* plain = true: ไม่พิมพ์หัวกระดาษ/ป้ายภาษาอังกฤษ ให้แอปวาดหัวภาษาไทย + ตราโรงเรียนทับเอง (ตำแหน่งวงกลมเหมือนเดิมทุกจุด) */
+  function renderSheet(L, title = 'ANSWER SHEET', examId = null, opts = {}) {
+    const BLACK = new cv.Scalar(0), plain = !!opts.plain;
     const img = new cv.Mat(L.height, L.width, cv.CV_8UC1, new cv.Scalar(255));
     const r = L.bubbleRadius, s = L.markerSize;
     if (examId !== null && examId !== undefined) {
@@ -113,25 +114,27 @@
       cv.rectangle(img, new cv.Point(cx - s / 2, cy - s / 2), new cv.Point(cx + s / 2, cy + s / 2), BLACK, -1);
     const [bx, by, bw, bh] = L.orientationBar;
     cv.rectangle(img, new cv.Point(bx, by), new cv.Point(bx + bw, by + bh), BLACK, -1);
-    text(img, title, L.width / 2, 125, 0.9, 2, true);
-    text(img, 'Name ______________________________   Class ________   No. ______', 130, 185, 0.6);
-    text(img, 'Fill bubbles completely with a dark pencil. Erase cleanly.', 130, 215, 0.45);
+    if (!plain) {
+      text(img, title, L.width / 2, 125, 0.9, 2, true);
+      text(img, 'Name ______________________________   Class ________   No. ______', 130, 185, 0.6);
+      text(img, 'Fill bubbles completely with a dark pencil. Erase cleanly.', 130, 215, 0.45);
+    }
     const circle = ([x, y]) => cv.circle(img, new cv.Point(x, y), r, BLACK, 1, cv.LINE_AA);
     if (L.idDigits) {
       const idb = L.idBubbles;
-      text(img, 'STUDENT ID', idb[0][0][0] - r, L.idTop - 30);
+      if (!plain) text(img, 'STUDENT ID', idb[0][0][0] - r, L.idTop - 30);
       idb.forEach(col => col.forEach((p, n) => { circle(p); text(img, String(n), p[0], p[1], 0.38, 1, true); }));
     }
     if (L.examSets.length) {
       const sb = L.setBubbles;
-      text(img, 'SET', sb[0][0] - 18, L.idTop - 30);
+      if (!plain) text(img, 'SET', sb[0][0] - 18, L.idTop - 30);
       sb.forEach((p, i) => { circle(p); text(img, L.examSets[i], p[0], p[1], 0.42, 1, true); });
     }
     const qb = L.questionBubbles;
     for (let col = 0; col < L.numColumns; col++) {
       const first = col * L.questionsPerColumn;
       if (first >= L.numQuestions) break;
-      for (let c = 0; c < L.numChoices; c++) text(img, PRINT[c], qb[first][c][0], qb[first][c][1] - 30, 0.5, 1, true);
+      if (!plain) for (let c = 0; c < L.numChoices; c++) text(img, PRINT[c], qb[first][c][0], qb[first][c][1] - 30, 0.5, 1, true);
     }
     qb.forEach((row, q) => {
       const [lx, ly] = L.questionLabelPos(q);

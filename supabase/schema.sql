@@ -43,6 +43,9 @@ create index if not exists exams_teacher_idx on public.exams (teacher_id, create
 -- วิชา / ห้อง (เพิ่มภายหลัง — รันซ้ำได้)
 alter table public.exams add column if not exists subject    text not null default '';
 alter table public.exams add column if not exists class_name text not null default '';
+alter table public.exams add column if not exists subject_code text not null default '';
+-- ตราโรงเรียนของครู (รูปเล็ก data URL) พิมพ์บนกระดาษคำตอบ
+alter table public.profiles add column if not exists logo text check (logo is null or char_length(logo) < 400000);
 
 -- ---------- ผลตรวจ ----------
 create table if not exists public.submissions (

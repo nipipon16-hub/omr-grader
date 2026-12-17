@@ -143,12 +143,19 @@ body.camera main { color: #fff; }
 
 /* พิมพ์กระดาษคำตอบ */
 .sheet-preview { width: 100%; border-radius: 8px; box-shadow: 0 2px 12px rgba(0,0,0,.12); background: #fff; }
+#print-area { background: #fff; border-radius: 8px; box-shadow: 0 2px 12px rgba(0,0,0,.12); display: flex; justify-content: center; overflow: hidden; }
+#print-area img { display: block; min-width: 0; }
+#print-area.one-up img { width: 100%; height: auto; }
+#print-area.two-up img { width: 50%; height: auto; }
+#print-area.two-up img + img { border-left: 2px dashed #9CA3AF; }
 @media print {
-  @page { size: A4; margin: 0; }
   body * { visibility: hidden !important; }
   #print-area, #print-area * { visibility: visible !important; }
-  #print-area { position: fixed; inset: 0; }
-  #print-area img { width: 210mm; height: 297mm; display: block; }
+  #print-area { position: fixed; left: 0; top: 0; box-shadow: none; border-radius: 0; }
+  #print-area.one-up img { width: 209mm; height: 296mm; }
+  #print-area.two-up { width: 297mm; height: 210mm; justify-content: space-between; }
+  #print-area.two-up img { width: auto; height: 209.5mm; }
+  #print-area.two-up img + img { border-left: 0.3mm dashed #9CA3AF; }
 }
 @media (min-width: 700px) { main { padding-top: 32px; } }
 .chips { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; }

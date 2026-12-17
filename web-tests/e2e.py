@@ -60,8 +60,8 @@ try:
         exam_url = pg.url
         # กระดาษคำตอบ
         pg.get_by_role("button", name="กระดาษคำตอบ พิมพ์").click()
-        expect(pg.locator("img.sheet-preview")).to_be_visible(timeout=90000); shot("sheet")
-        w = pg.evaluate("document.querySelector('img.sheet-preview').naturalWidth"); assert w == 1240, w
+        expect(pg.locator("#print-area img").first).to_be_visible(timeout=90000); shot("sheet")
+        w = pg.evaluate("document.querySelector('#print-area img').naturalWidth"); assert w == 1240, w
         pg.goto(exam_url)
         # สแกนด้วยกล้อง (ถ่ายอัตโนมัติ)
         pg.get_by_role("button", name="สแกนกระดาษคำตอบ").click()
