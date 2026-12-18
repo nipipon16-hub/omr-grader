@@ -590,6 +590,23 @@
   }
   const loadImg = src => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
   const SHEET_GREEN = [24, 128, 70];   // สีเขียวกระดาษคำตอบ (#188046)
+  /* วาดข้อความบน canvas โดยคำนวณกึ่งกลาง/ชิดขวาเอง — Safari บน iPhone ไม่สนค่า textAlign ในบางกรณี
+     (ข้อความเลยไปเริ่มที่จุดกึ่งกลาง/ขอบขวาแทน) */
+  function textW(g, s) {
+    let w = g.measureText(s).width;
+    if (w > 0 || !s) return w;
+    const size = parseFloat((g.font.match(/(\d+(?:\.\d+)?)px/) || [])[1]) || 20;   // สำรอง: วัดจากพิกเซลจริง
+    const c = document.createElement('canvas'); c.width = Math.ceil(size * (s.length + 2)); c.height = Math.ceil(size * 2);
+    const x = c.getContext('2d'); x.font = g.font; x.textAlign = 'left'; x.fillText(s, 0, size * 1.4);
+    const d = x.getImageData(0, 0, c.width, c.height).data; let mx = 0;
+    for (let i = 3; i < d.length; i += 4) if (d[i]) mx = Math.max(mx, ((i - 3) / 4) % c.width);
+    return mx + 1;
+  }
+  function drawText(g, s, x, y, align = 'left') {
+    s = String(s ?? ''); g.textAlign = 'left'; g.direction = 'ltr';
+    const w = align === 'left' ? 0 : textW(g, s);
+    g.fillText(s, align === 'center' ? x - w / 2 : align === 'right' ? x - w : x, y);
+  }
   async function composeSheet(O, e, profile, theme = 'green') {
     const L = O.SheetLayout.auto(e.num_questions, e.num_choices, e.num_sets);
     const mat = O.renderSheet(L, '', sheetCode(e), { plain: true });
@@ -609,11 +626,11 @@
     try { await Promise.all([document.fonts.load(`700 48px ${FONT_TH}`), document.fonts.load(`400 26px ${FONT_TH}`)]); } catch (err) { /* ใช้ฟอนต์สำรอง */ }
     const g = cvs.getContext('2d'), r = L.bubbleRadius;
     g.fillStyle = ink; g.strokeStyle = ink; g.textBaseline = 'alphabetic';
-    const t = (s, x, y, size, bold, align = 'left') => { g.font = `${bold ? 700 : 400} ${size}px ${FONT_TH}`; g.textAlign = align; g.fillText(s, x, y); };
+    const t = (s, x, y, size, bold, align = 'left') => { g.font = `${bold ? 700 : 400} ${size}px ${FONT_TH}`; drawText(g, s, x, y, align); };
     const line = (x1, x2, y) => { g.lineWidth = 1.5; g.beginPath(); g.moveTo(x1, y); g.lineTo(x2, y); g.stroke(); };
     const field = (label, value, x, xEnd, y, size = 26) => {
       t(label, x, y, size, true);
-      g.font = `700 ${size}px ${FONT_TH}`; const lx = x + g.measureText(label).width + 10;
+      g.font = `700 ${size}px ${FONT_TH}`; const lx = x + textW(g, label) + 10;
       line(lx, xEnd, y + 6);
       if (value) t(value, lx + 8, y - 2, size, false);
     };
@@ -627,7 +644,7 @@
         g.drawImage(im, 118 + (S - im.width * s) / 2, 34 + (S - im.height * s) / 2, im.width * s, im.height * s); tx = 214; } catch (err) { /* ข้ามตรา */ }
     }
     const fit = (str, bold, size, maxW) => { g.font = `${bold ? 700 : 400} ${size}px ${FONT_TH}`;
-      while (size > 14 && g.measureText(str).width > maxW) { size -= 1; g.font = `${bold ? 700 : 400} ${size}px ${FONT_TH}`; } return size; };
+      while (size > 14 && textW(g, str) > maxW) { size -= 1; g.font = `${bold ? 700 : 400} ${size}px ${FONT_TH}`; } return size; };
     t('กระดาษคำตอบ', tx, 104, fit('กระดาษคำตอบ', true, 44, 470 - tx), true);       // จบก่อนแถบดำ (x 490)
     if (profile && profile.school) {     // ชื่อโรงเรียน: อยู่ในกรอบ x 775–1120 เท่านั้น (ห่างแถบดำและมุมดำขวาบน) ยาวเกินขึ้น 2 บรรทัด
       const X0 = 775, X1 = 1120, W = X1 - X0, name = profile.school.trim();
@@ -637,11 +654,11 @@
         const words = name.split(/\s+/); let a = name.slice(0, Math.ceil(name.length / 2)), b = name.slice(Math.ceil(name.length / 2));
         g.font = `400 22px ${FONT_TH}`; let best = Infinity;
         for (let k = 1; k < words.length; k++) {           // แบ่ง 2 บรรทัดตรงช่องว่างที่ทำให้บรรทัดยาวสุดสั้นที่สุด
-          const x = words.slice(0, k).join(' '), y = words.slice(k).join(' '), m = Math.max(g.measureText(x).width, g.measureText(y).width);
+          const x = words.slice(0, k).join(' '), y = words.slice(k).join(' '), m = Math.max(textW(g, x), textW(g, y));
           if (m < best) { best = m; a = x; b = y; }
         }
         const sz = Math.max(12, Math.min(fit(a, false, 22, W), fit(b, false, 22, W)));
-        const cut = str => { g.font = `400 ${sz}px ${FONT_TH}`; while (str.length > 1 && g.measureText(str).width > W) str = str.slice(0, -2) + '…'; return str; };
+        const cut = str => { g.font = `400 ${sz}px ${FONT_TH}`; while (str.length > 1 && textW(g, str) > W) str = str.slice(0, -2) + '…'; return str; };
         a = cut(a); b = cut(b);
         t(a, X1, 92, sz, false, 'right'); t(b, X1, 92 + sz + 4, sz, false, 'right');
       }
@@ -1407,9 +1424,9 @@
       const g = cvs.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.textBaseline = 'middle';
       const T = (s, x, y, size, bold, align = 'left', color = '#000', maxW = 0) => {
         s = String(s ?? ''); let sz = size; const f = () => { g.font = `${bold ? 700 : 400} ${sz}px ${FONT_PDF}`; }; f();
-        if (maxW) { while (sz > size * 0.75 && g.measureText(s).width > maxW) { sz -= 1; f(); }
-          while (s.length > 1 && g.measureText(s).width > maxW) s = s.slice(0, -2) + '…'; }
-        g.fillStyle = color; g.textAlign = align; g.fillText(s, x, y); return g.measureText(s).width;
+        if (maxW) { while (sz > size * 0.75 && textW(g, s) > maxW) { sz -= 1; f(); }
+          while (s.length > 1 && textW(g, s) > maxW) s = s.slice(0, -2) + '…'; }
+        g.fillStyle = color; drawText(g, s, x, y, align); return textW(g, s);
       };
       const hline = (x1, x2, y, w = 1, dash) => { g.save(); g.strokeStyle = '#000'; g.lineWidth = w; if (dash) g.setLineDash(dash); g.beginPath(); g.moveTo(x1, y); g.lineTo(x2, y); g.stroke(); g.restore(); };
       if (P.pi === 0) {                                  // หัวกระดาษเต็ม (หน้าแรกของแต่ละห้อง)
