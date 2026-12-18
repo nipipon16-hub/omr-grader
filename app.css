@@ -148,14 +148,12 @@ body.camera main { color: #fff; }
 #print-area.one-up img { width: 100%; height: auto; }
 #print-area.two-up img { width: 50%; height: auto; }
 #print-area.two-up img + img { border-left: 2px dashed #9CA3AF; }
+#print-page { display: none; }
 @media print {
-  body * { visibility: hidden !important; }
-  #print-area, #print-area * { visibility: visible !important; }
-  #print-area { position: fixed; left: 0; top: 0; box-shadow: none; border-radius: 0; }
-  #print-area.one-up img { width: 209mm; height: 296mm; }
-  #print-area.two-up { width: 297mm; height: 210mm; justify-content: space-between; }
-  #print-area.two-up img { width: auto; height: 209.5mm; }
-  #print-area.two-up img + img { border-left: 0.3mm dashed #9CA3AF; }
+  body.printing > *:not(#print-page) { display: none !important; }
+  body.printing #print-page { display: block !important; width: 100%; margin: 0; padding: 0; }
+  body.printing #print-page img { display: block; width: 100%; height: auto; max-height: 100vh; object-fit: contain; margin: 0 auto; page-break-inside: avoid; break-inside: avoid; }
+  body.printing { background: #fff !important; margin: 0 !important; padding: 0 !important; }
 }
 @media (min-width: 700px) { main { padding-top: 32px; } }
 .chips { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; }
