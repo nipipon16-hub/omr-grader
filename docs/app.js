@@ -680,6 +680,10 @@
     g2.setLineDash([24, 18]); g2.strokeStyle = '#9CA3AF'; g2.lineWidth = 3;
     g2.beginPath(); g2.moveTo(two.width / 2, 0); g2.lineTo(two.width / 2, two.height); g2.stroke();
     const url2 = two.toDataURL('image/png');
+    // 2 ชุดหมุนเป็นแนวตั้ง → พิมพ์ได้แม้เบราว์เซอร์ไม่ยอมตั้งกระดาษแนวนอน
+    let rotUrl = null;
+    const rot2 = () => { if (rotUrl) return rotUrl; const r = document.createElement('canvas'); r.width = two.height; r.height = two.width;
+      const gr = r.getContext('2d'); gr.translate(r.width, 0); gr.rotate(Math.PI / 2); gr.drawImage(two, 0, 0); rotUrl = r.toDataURL('image/png'); return rotUrl; };
     const draw = () => {
       const a5 = sheetMode === 'a5x2';
       $app.innerHTML = `${topbar('กระดาษคำตอบ', `/exam/${e.id}`)}
@@ -694,8 +698,10 @@
           ? (sheetTheme === 'green' ? 'แบบสีเขียวต้องพิมพ์ด้วยเครื่องพิมพ์สี (สี่เหลี่ยมดำ 4 มุมต้องเป็นสีดำเข้ม) · ' : '') + 'ตั้งเครื่องพิมพ์: กระดาษ <b>A4 แนวนอน</b> · ขนาด <b>100% / Actual size</b> (ห้ามเลือก Fit to page) · พิมพ์แล้วตัดตามเส้นประตรงกลาง <b>ต้องตัดแยกก่อนสแกน</b>'
           : (sheetTheme === 'green' ? 'แบบสีเขียวต้องพิมพ์ด้วยเครื่องพิมพ์สี · ' : '') + 'ตั้งเครื่องพิมพ์: กระดาษ <b>A4 แนวตั้ง</b> · ขนาด <b>100% / Actual size</b>'}
           <br>ตราโรงเรียนและชื่อโรงเรียนตั้งได้ที่หน้า <a href="#/account">บัญชีของฉัน</a></div>
-        <button class="btn" id="print">พิมพ์</button>
-        <a class="btn secondary" href="${a5 ? url2 : url}" download="answer-sheet-${e.id}${a5 ? '-2up' : ''}.png">${I.down} ดาวน์โหลดรูปสำหรับพิมพ์ (PNG)</a>`;
+        <button class="btn" id="pdf">${I.down} ดาวน์โหลด PDF สำหรับพิมพ์ (แนะนำ)</button>
+        <div class="row wrap"><button class="btn secondary" id="print" style="flex:1">พิมพ์จากหน้านี้</button>
+        <button class="btn secondary" id="png" style="flex:1">${I.down} รูป PNG</button></div>
+        <p class="muted small">บนมือถือ: กดดาวน์โหลด PDF แล้วเลือก "พิมพ์" หรือ "บันทึกไปยังไฟล์" จากเมนูแชร์ · ตอนพิมพ์ให้เห็นสี่เหลี่ยมดำครบทั้ง 4 มุม</p>`;
       $('#mode').onclick = ev => {
         const b = ev.target.closest('[data-v]'); if (!b) return;
         sheetMode = b.dataset.v; try { localStorage.setItem('omr_sheet_mode', sheetMode); } catch (err) { /* ignore */ }
@@ -706,11 +712,30 @@
         sheetTheme = b.dataset.v; try { localStorage.setItem('omr_sheet_theme', sheetTheme); } catch (err) { /* ignore */ }
         render();
       };
+      const base = `กระดาษคำตอบ_${safeName(examLabel(e))}${a5 ? '_2ชุด' : ''}`;
+      $('#pdf').onclick = async () => {
+        const b = $('#pdf'); b.disabled = true;
+        try {
+          const { jsPDF } = await loadLib(JSPDF_URL, () => window.jspdf, 'ตัวสร้าง PDF');
+          const doc = new jsPDF({ orientation: a5 ? 'landscape' : 'portrait', unit: 'mm', format: 'a4', compress: true });
+          if (a5) doc.addImage(two, 'PNG', 0, 0, 297, 210, undefined, 'FAST'); else doc.addImage(sheet, 'PNG', 0, 0, 210, 297, undefined, 'FAST');
+          await deliverFile(doc.output('blob'), base + '.pdf');
+        } catch (err) { toast(err.message); } finally { b.disabled = false; }
+      };
+      $('#png').onclick = async () => deliverFile(await canvasBlob(a5 ? two : sheet), base + '.png');
       $('#print').onclick = () => {
+        // พิมพ์ภาพแนวตั้งภาพเดียว ย่อให้พอดีพื้นที่พิมพ์เสมอ (Safari/มือถือไม่สนการตั้งขอบ 0 → ภาพเดิมล้นแล้วโดนตัด)
         let st = document.getElementById('page-style');
         if (!st) { st = document.createElement('style'); st.id = 'page-style'; document.head.appendChild(st); }
-        st.textContent = `@page { size: A4 ${a5 ? 'landscape' : 'portrait'}; margin: 0; }`;
-        window.print();
+        st.textContent = '@page { size: A4 portrait; margin: 0; }';
+        let pp = document.getElementById('print-page'); if (pp) pp.remove();
+        pp = document.createElement('div'); pp.id = 'print-page';
+        pp.innerHTML = `<img alt="" src="${a5 ? rot2() : url}">`; document.body.appendChild(pp);
+        document.body.classList.add('printing');
+        const done = () => { document.body.classList.remove('printing'); pp.remove(); window.removeEventListener('afterprint', done); };
+        window.addEventListener('afterprint', done);
+        const img = pp.querySelector('img');
+        (img.complete ? Promise.resolve() : new Promise(r => { img.onload = r; })).then(() => window.print());
       };
     };
     draw();
@@ -1052,10 +1077,9 @@
       <div class="row wrap"><button class="btn green" id="xlsx" style="flex:1">${I.down} ส่งออก Excel (.xlsx)</button>
         <button class="btn" id="pdf" style="flex:1">${I.down} ส่งออก PDF รายห้อง</button></div>
       <button class="btn secondary" id="csv">ส่งออกคะแนนเป็น CSV</button>`;
-    const dl = (name, rows) => {
+    const dl = async (name, rows) => {
       const csv = '﻿' + rows.map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
-      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-      a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+      await deliverFile(new Blob([csv], { type: 'text/csv;charset=utf-8' }), name);
     };
     const safe = examLabel(e).replace(/[^\p{L}\p{N}_-]+/gu, '_');
     $('#csv').onclick = () => dl(`${safe}_คะแนน.csv`, [
@@ -1095,8 +1119,27 @@
       if (sh.freeze !== false) ws['!freeze'] = { xSplit: 0, ySplit: 1 };
       X.utils.book_append_sheet(wb, ws, sh.name.slice(0, 31));
     }
-    X.writeFile(wb, filename);
+    await deliverFile(new Blob([X.write(wb, { type: 'array', bookType: 'xlsx' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), filename);
   }
+  /* ส่งไฟล์ให้ผู้ใช้: มือถือ (iPhone/Android) ใช้เมนูแชร์ของเครื่อง → บันทึกลงไฟล์/รูป, พิมพ์, ส่งต่อ
+     คอมใช้ดาวน์โหลดปกติ (iPhone ไม่รองรับลิงก์ดาวน์โหลดแบบเดิม) */
+  async function deliverFile(blob, name) {
+    const file = new File([blob], name, { type: blob.type || 'application/octet-stream' });
+    const mobile = matchMedia('(pointer: coarse)').matches || /iPhone|iPad|Android/i.test(navigator.userAgent);
+    if (mobile && navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file], title: name }); return; }
+      catch (err) { if (err.name === 'AbortError') return; }
+      // งานใช้เวลานานจนเบราว์เซอร์ไม่ยอมเปิดเมนูแชร์อัตโนมัติ → ให้กดอีกครั้ง
+      await modal(`<h2>ไฟล์พร้อมแล้ว</h2><p class="muted small">${esc(name)}</p>
+        <button class="btn" id="sh">บันทึก / พิมพ์ / ส่งต่อ</button><button class="btn secondary" data-v="">ปิด</button>`,
+        (m, done) => { m.querySelector('#sh').onclick = async () => { try { await navigator.share({ files: [file], title: name }); } catch (err) { /* ยกเลิก */ } done(1); }; });
+      return;
+    }
+    const u = URL.createObjectURL(blob), a = document.createElement('a');
+    a.href = u; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(u), 60000);
+  }
+  const canvasBlob = (c, type = 'image/png', q) => new Promise(res => c.toBlob(res, type, q));
   const safeName = s => String(s).replace(/[^\p{L}\p{N}_.-]+/gu, '_').replace(/_+/g, '_').replace(/^_|_$/g, '') || 'export';
   function examSheets(e, subs) {
     const res = subs.map(s => ({ score: +s.score, maxScore: +s.max_score, chosen: s.chosen, correct: s.correct }));
@@ -1251,10 +1294,7 @@
       </div>`;
     $('#backup').onclick = async () => {
       const data = await db.exportAll();
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }));
-      a.download = `omr-backup-${new Date().toISOString().slice(0, 10)}.json`; a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+      await deliverFile(new Blob([JSON.stringify(data)], { type: 'application/json' }), `omr-backup-${new Date().toISOString().slice(0, 10)}.json`);
       toast(`ดาวน์โหลดไฟล์สำรองแล้ว (${data.exams.length} การสอบ)`);
     };
     $('#restore').onchange = async ev => {
@@ -1416,7 +1456,7 @@
       if (!doc) doc = new jsPDF({ orientation: o, unit: 'mm', format: 'a4', compress: true }); else doc.addPage('a4', o);
       doc.addImage(cvs.toDataURL('image/jpeg', 0.9), 'JPEG', 0, 0, P.land ? 297 : 210, P.land ? 210 : 297, undefined, 'FAST');
     });
-    doc.save(filename);
+    await deliverFile(doc.output('blob'), filename);
   }
   const pctTxt = (a, b) => (b ? fmt(Math.round((1000 * a) / b) / 10) : '0');
   const stat = list => { const v = list.map(Number); if (!v.length) return null;
