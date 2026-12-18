@@ -31,8 +31,6 @@ try:
         pg.screenshot(path="/tmp/sheet_2up_page.png", full_page=True)
         src = pg.locator("#print-area img").first.get_attribute("src")
         open("/tmp/sheet_new.png", "wb").write(base64.b64decode(src.split(",", 1)[1]))
-        href = pg.get_by_role("link", name=re.compile("ดาวน์โหลด")).get_attribute("href")
-        open("/tmp/sheet_2up_a4.png", "wb").write(base64.b64decode(href.split(",", 1)[1]))
         pg.get_by_role("button", name="A4 ชุดเดียว").click()
         expect(pg.locator("#print-area.one-up")).to_be_visible()
         pg.get_by_role("button", name="A4 ได้ 2 ชุด (ตัดครึ่ง)").click()

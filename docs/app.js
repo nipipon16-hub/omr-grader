@@ -629,7 +629,24 @@
     const fit = (str, bold, size, maxW) => { g.font = `${bold ? 700 : 400} ${size}px ${FONT_TH}`;
       while (size > 14 && g.measureText(str).width > maxW) { size -= 1; g.font = `${bold ? 700 : 400} ${size}px ${FONT_TH}`; } return size; };
     t('กระดาษคำตอบ', tx, 104, fit('กระดาษคำตอบ', true, 44, 470 - tx), true);       // จบก่อนแถบดำ (x 490)
-    if (profile && profile.school) t(profile.school, 1140, 102, fit(profile.school, false, 26, 1140 - 770), false, 'right');  // ขวาของแถบดำ
+    if (profile && profile.school) {     // ชื่อโรงเรียน: อยู่ในกรอบ x 775–1120 เท่านั้น (ห่างแถบดำและมุมดำขวาบน) ยาวเกินขึ้น 2 บรรทัด
+      const X0 = 775, X1 = 1120, W = X1 - X0, name = profile.school.trim();
+      g.save(); g.beginPath(); g.rect(X0, 40, W, 90); g.clip();
+      if (fit(name, false, 26, W) >= 18) t(name, X1, 104, fit(name, false, 26, W), false, 'right');
+      else {
+        const words = name.split(/\s+/); let a = name.slice(0, Math.ceil(name.length / 2)), b = name.slice(Math.ceil(name.length / 2));
+        g.font = `400 22px ${FONT_TH}`; let best = Infinity;
+        for (let k = 1; k < words.length; k++) {           // แบ่ง 2 บรรทัดตรงช่องว่างที่ทำให้บรรทัดยาวสุดสั้นที่สุด
+          const x = words.slice(0, k).join(' '), y = words.slice(k).join(' '), m = Math.max(g.measureText(x).width, g.measureText(y).width);
+          if (m < best) { best = m; a = x; b = y; }
+        }
+        const sz = Math.max(12, Math.min(fit(a, false, 22, W), fit(b, false, 22, W)));
+        const cut = str => { g.font = `400 ${sz}px ${FONT_TH}`; while (str.length > 1 && g.measureText(str).width > W) str = str.slice(0, -2) + '…'; return str; };
+        a = cut(a); b = cut(b);
+        t(a, X1, 92, sz, false, 'right'); t(b, X1, 92 + sz + 4, sz, false, 'right');
+      }
+      g.restore();
+    }
     field('วิชา', e.subject || '', tx, 820, 158, 26);
     field('รหัสวิชา', e.subject_code || '', 840, 1140, 158, 26);
     // รหัสนักเรียน: ป้าย + ช่องเขียนตัวเลขหลักละช่อง เหนือวงฝน
@@ -661,6 +678,14 @@
     ['• ใช้ดินสอ 2B ฝนให้เต็มวงและเข้ม', '• ฝนรหัสนักเรียนให้ครบทุกหลัก',
       ...(L.rooms ? ['• ห้องหลักเดียวให้เติม 0 ข้างหน้า เช่น ม.2/1 → 2 / 01'] : []),
       '• ถ้าจะแก้ ให้ลบให้สะอาด ห้ามขีดฆ่า'].forEach((s, i, a) => t(s, X0 + 16, 560 + i * (a.length > 3 ? 26 : 28), 20, false));
+    // เว้นขอบขาวรอบมุมดำ 4 มุมและแถบบอกทิศ แล้ววาดทับใหม่ — ข้อความ/ตราจะไม่มีทางติดเครื่องหมายที่ใช้หากระดาษ
+    const ms = L.markerSize, q = 14;
+    g.fillStyle = '#fff';
+    L.markerCenters.forEach(([cx, cy]) => g.fillRect(cx - ms / 2 - q, cy - ms / 2 - q, ms + 2 * q, ms + 2 * q));
+    const [bx, by, bw, bh] = L.orientationBar; g.fillRect(bx - q, by - q, bw + 2 * q, bh + 2 * q);
+    g.fillStyle = '#000';
+    L.markerCenters.forEach(([cx, cy]) => g.fillRect(cx - ms / 2, cy - ms / 2, ms + 1, ms + 1));
+    g.fillRect(bx, by, bw + 1, bh + 1);
     return cvs;
   }
 
