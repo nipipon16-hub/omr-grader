@@ -781,7 +781,7 @@
         <button class="btn secondary" id="png" style="flex:1">${I.down} รูป PNG</button></div>
         <p class="muted small">บนมือถือ: กดดาวน์โหลด PDF แล้วเลือก "พิมพ์" หรือ "บันทึกไปยังไฟล์" จากเมนูแชร์ · ตอนพิมพ์ให้เห็นสี่เหลี่ยมดำครบทั้ง 4 มุม</p>
         <div class="card"><b>พิมพ์รายคนจากทะเบียนนักเรียน</b>
-          ${rooms.length ? `<p class="muted small" style="margin:0">ทุกแผ่นพิมพ์ชื่อ เลขที่ ชั้น และฝนวงรหัสนักเรียนกับชั้น/ห้องให้แล้ว — นักเรียนฝนแค่คำตอบ · แจกให้ตรงชื่อ</p>
+          ${rooms.length ? `<p class="muted small" style="margin:0">ทุกแผ่นพิมพ์ชื่อ เลขที่ ชั้น และฝนวงรหัสนักเรียนกับชั้น/ห้องให้แล้ว — นักเรียนฝนแค่คำตอบ · แจกให้ตรงชื่อ${a5 ? '<br><b>แบบ 2 ชุด:</b> ตัดทั้งปึกตรงกลางครั้งเดียว แล้ววางกองขวาต่อใต้กองซ้าย จะเรียงเลขที่ 1, 2, 3… พร้อมแจก' : ''}</p>
           <label class="f">ห้อง<select id="ros">${rooms.map(c => `<option value="${esc(c)}" ${c === pickRoom ? 'selected' : ''}>${esc(c || 'ไม่ระบุห้อง')} (${[...ROSTER.values()].filter(x => normRoom(x.class_name) === c).length} คน)</option>`).join('')}</select></label>
           <div class="row" style="align-items:center;gap:12px"><img id="pv" alt="ตัวอย่างแผ่นแรก" style="width:96px;border:1px solid var(--line,#E5E7EB);border-radius:6px">
           <button class="btn green" id="each" style="flex:1">${I.down} ดาวน์โหลด PDF รายคน</button></div><p id="eachp" class="small muted" style="margin:0"></p>`
@@ -797,14 +797,17 @@
             const { jsPDF } = await loadLib(JSPDF_URL, () => window.jspdf, 'ตัวสร้าง PDF');
             const doc = new jsPDF({ orientation: a5 ? 'landscape' : 'portrait', unit: 'mm', format: 'a4', compress: true });
             let bad = 0;
-            for (let i = 0; i < list.length; i += a5 ? 2 : 1) {
-              p.textContent = `กำลังสร้าง ${Math.min(i + (a5 ? 2 : 1), list.length)}/${list.length} แผ่น…`;
+            // 2 ชุด/แผ่น แบบ "ตัดแล้วซ้อน": ครึ่งซ้ายแผ่นที่ 1..P = คนที่ 1..P, ครึ่งขวา = คนที่ P+1..n
+            // ตัดทั้งปึกครั้งเดียว วางกองขวาต่อใต้กองซ้าย → เรียงเลขที่ 1..n พร้อมแจก
+            const P = a5 ? Math.ceil(list.length / 2) : list.length;
+            for (let i = 0; i < P; i++) {
+              p.textContent = `กำลังสร้างแผ่นที่ ${i + 1}/${P}…`;
               await new Promise(res => setTimeout(res, 0));
               if (i) doc.addPage('a4', a5 ? 'landscape' : 'portrait');
               if (a5) {
                 const pg = document.createElement('canvas'); pg.width = 3508; pg.height = 2480;
                 const gp = pg.getContext('2d'); gp.fillStyle = '#fff'; gp.fillRect(0, 0, pg.width, pg.height);
-                [list[i], list[i + 1]].forEach((x, k) => { if (!x) return; const o = personalizeSheet(sheet, x); if (!o.idOk) bad++; gp.drawImage(o.canvas, k ? pg.width - w : 0, 0, w, 2480); });
+                [list[i], list[i + P]].forEach((x, k) => { if (!x) return; const o = personalizeSheet(sheet, x); if (!o.idOk) bad++; gp.drawImage(o.canvas, k ? pg.width - w : 0, 0, w, 2480); });
                 gp.setLineDash([24, 18]); gp.strokeStyle = '#9CA3AF'; gp.lineWidth = 3; gp.beginPath(); gp.moveTo(pg.width / 2, 0); gp.lineTo(pg.width / 2, pg.height); gp.stroke();
                 doc.addImage(pg.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, 297, 210, undefined, 'FAST');
               } else {
