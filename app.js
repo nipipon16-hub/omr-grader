@@ -201,7 +201,6 @@
       ${googleBlock()}
       <form id="f" class="col" style="gap:14px" novalidate>
         <label class="f">ชื่อที่ให้แสดง<input type="text" name="name" autocomplete="name" placeholder="ครูสมศรี" required></label>
-        <label class="f">โรงเรียน<input type="text" name="school" autocomplete="organization" placeholder="พิมพ์ชื่อโรงเรียน"></label>
         <label class="f">อีเมล<input type="email" name="email" autocomplete="email" placeholder="teacher@school.ac.th" required></label>
         <label class="f">รหัสผ่าน<input type="password" name="password" autocomplete="new-password" placeholder="อย่างน้อย 8 ตัว" required></label>
         <label class="row small" style="align-items:flex-start;color:#374151"><input type="checkbox" name="ok" style="width:22px;height:22px;margin:0;flex:none;accent-color:var(--blue)">
@@ -221,7 +220,7 @@
       if (!f.ok.checked) return fail('กรุณายอมรับเงื่อนไขก่อน');
       const btn = f.querySelector('button[type=submit]'); btn.disabled = true;
       try {
-        const r = await db.signUp({ email: f.email.value.trim(), password: f.password.value, name: f.name.value.trim(), school: f.school.value.trim() });
+        const r = await db.signUp({ email: f.email.value.trim(), password: f.password.value, name: f.name.value.trim(), school: '' });
         if (r.needsConfirm) {
           $app.innerHTML = `<div class="center-load"><div class="avatar" style="width:72px;height:72px">✉</div>
             <h1>ตรวจอีเมลของคุณ</h1><p class="muted" style="text-align:center">กดลิงก์ยืนยันในอีเมล ${esc(f.email.value)} แล้วกลับมาเข้าสู่ระบบ</p>
@@ -231,30 +230,26 @@
     };
   }
 
+  /* ชื่อ/ตราโรงเรียน: ใช้ค่ากลางที่แอดมินตั้งเท่านั้น (ที่เดียว) */
+  const schoolName = () => ((db.school && db.school()) || {}).name || '';
+  const schoolLogo = () => ((db.school && db.school()) || {}).logo || null;
   async function viewAccount() {
     const u = db.user();
     $app.innerHTML = `${topbar('บัญชีของฉัน', '/home')}
       <div class="card" style="flex-direction:row;align-items:center;gap:14px">
         <div class="avatar" style="width:64px;height:64px;border-radius:32px;font-size:26px">${initial(u.name)}</div>
         <div class="col" style="gap:0;min-width:0"><b style="font-size:19px">${esc(u.name)}</b>
-          <span class="muted small">${esc(u.school || 'ยังไม่ได้ใส่โรงเรียน')}</span><span class="muted small">${esc(u.email)}${u.role === 'admin' ? ' · แอดมิน' : ''}</span></div>
+          <span class="muted small">${esc(schoolName() || 'ยังไม่ได้ตั้งชื่อโรงเรียน')}</span><span class="muted small">${esc(u.email)}${u.role === 'admin' ? ' · แอดมิน' : ''}</span></div>
       </div>
       <div class="info">การสอบและคะแนนของคุณ ครูคนอื่นมองไม่เห็น ${db.mode === 'demo' ? '(โหมดทดลอง: เก็บในเครื่องนี้)' : ''}</div>
-      <div class="card">
-        <b>ตราโรงเรียน (พิมพ์บนกระดาษคำตอบ)</b>
-        <div class="row">
-          <div style="width:88px;height:88px;border-radius:16px;background:#F3F4F6;display:flex;align-items:center;justify-content:center;flex:none;overflow:hidden">
-            ${u.logo ? `<img src="${u.logo}" alt="ตราโรงเรียน" style="max-width:100%;max-height:100%">` : '<span class="muted small">ยังไม่มี</span>'}</div>
-          <div class="col grow">
-            <label class="btn secondary" style="cursor:pointer;min-height:48px">${u.logo ? 'เปลี่ยนรูป' : 'เลือกรูปตรา'}<input type="file" id="logo" accept="image/*" class="hidden"></label>
-            ${u.logo ? '<button class="link" id="logo-del" style="color:var(--bad);padding:0">ลบตรา</button>' : ''}
-          </div>
-        </div>
-        <p class="muted small">ชื่อโรงเรียนด้านล่างจะพิมพ์ข้างหัวกระดาษด้วย ใช้ไฟล์ PNG พื้นใส หรือ JPG ก็ได้</p>
+      <div class="card" style="flex-direction:row;align-items:center;gap:12px">
+        <div style="width:56px;height:56px;border-radius:12px;background:#F3F4F6;display:flex;align-items:center;justify-content:center;flex:none;overflow:hidden">
+          ${schoolLogo() ? `<img src="${schoolLogo()}" alt="ตราโรงเรียน" style="max-width:100%;max-height:100%">` : '<span class="muted small">ไม่มี</span>'}</div>
+        <div class="col" style="gap:0"><b>${esc(schoolName() || 'ยังไม่ได้ตั้งชื่อโรงเรียน')}</b>
+          <span class="muted small">ชื่อและตราโรงเรียนบนกระดาษคำตอบ/รายงาน ตั้งโดยแอดมิน${u.role === 'admin' ? ' — <a href="#/admin">แก้ที่หน้าแอดมิน</a>' : ''}</span></div>
       </div>
       <form id="f" class="card">
         <label class="f">ชื่อที่ให้แสดง<input type="text" name="name" value="${esc(u.name)}"></label>
-        <label class="f">โรงเรียน<input type="text" name="school" value="${esc(u.school)}"></label>
         <button class="btn secondary" type="submit">บันทึกข้อมูล</button>
       </form>
       <div class="grow"></div>
@@ -262,17 +257,9 @@
       <button class="link" id="del" style="color:var(--bad)">ลบบัญชีและข้อมูลทั้งหมด</button>`;
     $('#f').onsubmit = async ev => {
       ev.preventDefault();
-      await db.updateProfile({ name: ev.target.name.value.trim() || u.name, school: ev.target.school.value.trim() });
+      await db.updateProfile({ name: ev.target.name.value.trim() || u.name });
       toast('บันทึกแล้ว'); render();
     };
-    $('#logo').onchange = async ev => {
-      const f = ev.target.files[0]; if (!f) return;
-      try {
-        const data = await shrinkLogo(f);
-        await db.updateProfile({ logo: data }); toast('บันทึกตราโรงเรียนแล้ว'); render();
-      } catch (err) { toast('ใช้รูปนี้ไม่ได้: ' + err.message); }
-    };
-    const ld = $('#logo-del'); if (ld) ld.onclick = async () => { await db.updateProfile({ logo: null }); toast('ลบตราแล้ว'); render(); };
     $('#out').onclick = async () => { await db.signOut(); go('/login'); };
     $('#del').onclick = async () => {
       if (await confirmBox('ลบบัญชีถาวร?', 'การสอบและคะแนนทั้งหมดจะถูกลบ กู้คืนไม่ได้', 'ลบบัญชี', true)) {
@@ -656,8 +643,7 @@
     // แถวบน (y 36-170): ตรา + ชื่อกระดาษ + ชื่อโรงเรียน / วิชา + รหัสวิชา
     //   ตราห่างมุมดำซ้ายบน ≥ 25px และชื่อกระดาษจบก่อนแถบดำกลาง (x 490) ไม่ให้กวนการหากระดาษ
     let tx = 120;
-    const sc = db.school ? db.school() : {};
-    profile = { ...(profile || {}), logo: sc.logo || (profile && profile.logo), school: sc.name || (profile && profile.school) };
+    profile = { ...(profile || {}), logo: schoolLogo(), school: schoolName() };
     if (profile && profile.logo) {
       try { const im = await loadImg(profile.logo); const S = 84, s = S / Math.max(im.width, im.height);
         g.drawImage(im, 118 + (S - im.width * s) / 2, 34 + (S - im.height * s) / 2, im.width * s, im.height * s); tx = 214; } catch (err) { /* ข้ามตรา */ }
@@ -780,7 +766,7 @@
       const a5 = sheetMode === 'a5x2';
       $app.innerHTML = `${topbar('กระดาษคำตอบ', `/exam/${e.id}`)}
         <p class="muted small">${esc(examLabel(e))} · ${e.num_questions} ข้อ · รหัสการสอบ ${sheetCode(e)}</p>
-        ${((db.school && db.school().logo) || (db.user() || {}).logo) ? '' : `<div class="demo-banner">บัญชีนี้ (${esc((db.user() || {}).email || '')}) ยังไม่มีตราโรงเรียน — <a href="#/account"><b>เพิ่มตราที่บัญชีของฉัน</b></a></div>`}
+        ${schoolLogo() && schoolName() ? '' : `<div class="demo-banner">ยังไม่ได้ตั้ง${schoolName() ? '' : 'ชื่อ'}${!schoolName() && !schoolLogo() ? '/' : ''}${schoolLogo() ? '' : 'ตรา'}โรงเรียน — ${db.user().role === 'admin' ? '<a href="#/admin"><b>ตั้งที่หน้าแอดมิน</b></a>' : 'ให้แอดมินตั้งที่หน้าแอดมิน'}</div>`}
         <div class="seg" id="mode"><button data-v="a5x2" class="${a5 ? 'on' : ''}">A4 ได้ 2 ชุด (ตัดครึ่ง)</button><button data-v="a4" class="${a5 ? '' : 'on'}">A4 ชุดเดียว</button></div>
         <div class="seg" id="theme"><button data-v="green" class="${sheetTheme === 'green' ? 'on' : ''}">สีเขียว</button><button data-v="bw" class="${sheetTheme === 'bw' ? 'on' : ''}">ขาวดำ</button></div>
         <div id="print-area" class="${a5 ? 'two-up' : 'one-up'}">${a5
@@ -789,7 +775,7 @@
         <div class="info">${a5
           ? (sheetTheme === 'green' ? 'แบบสีเขียวต้องพิมพ์ด้วยเครื่องพิมพ์สี (สี่เหลี่ยมดำ 4 มุมต้องเป็นสีดำเข้ม) · ' : '') + 'ตั้งเครื่องพิมพ์: กระดาษ <b>A4 แนวนอน</b> · ขนาด <b>100% / Actual size</b> (ห้ามเลือก Fit to page) · พิมพ์แล้วตัดตามเส้นประตรงกลาง <b>ต้องตัดแยกก่อนสแกน</b>'
           : (sheetTheme === 'green' ? 'แบบสีเขียวต้องพิมพ์ด้วยเครื่องพิมพ์สี · ' : '') + 'ตั้งเครื่องพิมพ์: กระดาษ <b>A4 แนวตั้ง</b> · ขนาด <b>100% / Actual size</b>'}
-          <br>ตราโรงเรียนและชื่อโรงเรียนตั้งได้ที่หน้า <a href="#/account">บัญชีของฉัน</a></div>
+          <br>ชื่อและตราโรงเรียนตั้งโดยแอดมิน (หน้าแอดมิน → ตั้งค่ากลางของโรงเรียน)</div>
         <button class="btn" id="pdf">${I.down} ดาวน์โหลด PDF สำหรับพิมพ์ (แนะนำ)</button>
         <div class="row wrap"><button class="btn secondary" id="print" style="flex:1">พิมพ์จากหน้านี้</button>
         <button class="btn secondary" id="png" style="flex:1">${I.down} รูป PNG</button></div>
@@ -1204,17 +1190,8 @@
         <p class="muted small">p = สัดส่วนคนตอบถูก (0.2–0.8 ดี) · r = อำนาจจำแนก (≥ 0.2 ใช้ได้)</p></details>
       <div class="grow"></div>
       <div class="row wrap"><button class="btn green" id="xlsx" style="flex:1">${I.down} ส่งออก Excel (.xlsx)</button>
-        <button class="btn" id="pdf" style="flex:1">${I.down} ส่งออก PDF รายห้อง</button></div>
-      <button class="btn secondary" id="csv">ส่งออกคะแนนเป็น CSV</button>`;
-    const dl = async (name, rows) => {
-      const csv = '﻿' + rows.map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
-      await deliverFile(new Blob([csv], { type: 'text/csv;charset=utf-8' }), name);
-    };
+        <button class="btn" id="pdf" style="flex:1">${I.down} ส่งออก PDF รายห้อง</button></div>`;
     const safe = examLabel(e).replace(/[^\p{L}\p{N}_-]+/gu, '_');
-    $('#csv').onclick = () => dl(`${safe}_คะแนน.csv`, [
-      ['รหัสนักเรียน', 'ห้อง', 'เลขที่', 'ชื่อ-สกุล', 'ชุด', 'คะแนน', 'เต็ม', 'ร้อยละ', 'หมายเหตุ', ...Array.from({ length: e.num_questions }, (_, q) => `ข้อ${q + 1}`)],
-      ...byRoom(subs, e).flatMap(([, l]) => l).map(s => [s.student_id, roomOf(s, e), numOf(s.student_id) ?? '', nameOf(s.student_id), s.exam_set, s.score, s.max_score, s.max_score ? Math.round((1000 * s.score) / s.max_score) / 10 : 0,
-        (s.flags || []).join('; '), ...s.chosen.map((c, q) => label(c) + (s.correct[q] ? '' : ' ✗'))])]);
     $('#xlsx').onclick = async () => {
       const b = $('#xlsx'); b.disabled = true;
       try { await downloadXlsx(`${safe}.xlsx`, examSheets(e, subs)); toast('ดาวน์โหลดไฟล์ Excel แล้ว'); }
@@ -1229,16 +1206,7 @@
 
   // ------------------------------------------------------------------ Excel (.xlsx) ด้วย SheetJS (โหลดเมื่อใช้)
   const XLSX_URL = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
-  let xlsxReady = null;
-  function loadXLSX() {
-    if (window.XLSX) return Promise.resolve(window.XLSX);
-    if (!xlsxReady) xlsxReady = new Promise((res, rej) => {
-      const s = document.createElement('script'); s.src = XLSX_URL;
-      s.onload = () => res(window.XLSX); s.onerror = () => { xlsxReady = null; rej(new Error('โหลดตัวสร้างไฟล์ Excel ไม่สำเร็จ')); };
-      document.head.appendChild(s);
-    });
-    return xlsxReady;
-  }
+  const loadXLSX = () => loadLib(XLSX_URL, () => window.XLSX, 'ตัวสร้างไฟล์ Excel');
   /* sheets = [{ name, rows: [[...], ...], widths?: [..] }] */
   async function downloadXlsx(filename, sheets) {
     const X = await loadXLSX(), wb = X.utils.book_new();
@@ -1484,8 +1452,8 @@
   async function makePdfReport(filename, sections) {
     const { jsPDF } = await loadLib(JSPDF_URL, () => window.jspdf, 'ตัวสร้าง PDF');
     try { await Promise.all([document.fonts.load(`700 34px Sarabun`), document.fonts.load(`400 26px Sarabun`)]); } catch (err) { /* ฟอนต์สำรอง */ }
-    const sc = db.school ? db.school() : {}, me = db.user() || {};
-    const school = sc.name || me.school || '', logoSrc = sc.logo || me.logo;
+    const me = db.user() || {};
+    const school = schoolName(), logoSrc = schoolLogo();
     const teacher = me.name && !/@/.test(me.name) ? me.name : '';
     let logo = null; if (logoSrc) { try { logo = await loadImg(logoSrc); } catch (err) { /* ไม่มีตรา */ } }
     const today = new Date().toLocaleDateString('th-TH', { year: 'numeric', month: 'long', day: 'numeric' });
@@ -1838,16 +1806,7 @@ ${e.subject ? e.name + ' ' : ''}(${fmt(maxOf(e))})`, w: 10, align: 'center' })),
 
   /* อ่านรูปใบรายชื่อ: OpenCV ลบเส้นตาราง → Tesseract (ไทย+อังกฤษ) → แยกเป็นแถว */
   const TESS_URL = 'https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.min.js';
-  let tessReady = null;
-  function loadTess() {
-    if (window.Tesseract) return Promise.resolve(window.Tesseract);
-    if (!tessReady) tessReady = new Promise((res, rej) => {
-      const s = document.createElement('script'); s.src = TESS_URL;
-      s.onload = () => res(window.Tesseract); s.onerror = () => { tessReady = null; rej(new Error('โหลดตัวอ่านตัวหนังสือไม่สำเร็จ ตรวจสอบอินเทอร์เน็ต')); };
-      document.head.appendChild(s);
-    });
-    return tessReady;
-  }
+  const loadTess = () => loadLib(TESS_URL, () => window.Tesseract, 'ตัวอ่านตัวหนังสือ');
   async function ocrRoster(file, onProgress, cls = '') {
     onProgress('เตรียมรูป…');
     const [O, T] = await Promise.all([loadCV(), loadTess()]), cv = window.cv;
@@ -2020,7 +1979,7 @@ ${e.subject ? e.name + ' ' : ''}(${fmt(maxOf(e))})`, w: 10, align: 'center' })),
         <div class="table-wrap"><table class="t">
           <thead><tr><th>ชื่อ</th><th>อีเมล</th><th>การสอบ</th><th>สแกนแล้ว</th><th>บทบาท</th><th>สถานะ</th><th></th></tr></thead>
           <tbody>${teachers.map(t => `<tr class="${t.active ? '' : 'muted'}">
-            <td><b>${esc(t.name)}</b>${t.id === me.id ? ' <span class="pill-s">คุณ</span>' : ''}<br><span class="small muted">${esc(t.school || '')}</span></td>
+            <td><b>${esc(t.name)}</b>${t.id === me.id ? ' <span class="pill-s">คุณ</span>' : ''}</td>
             <td class="small">${esc(t.email)}</td><td>${t.exams}</td><td>${t.scanned}</td>
             <td>${t.role === 'admin' ? '<span class="pill-s b-blue">แอดมิน</span>' : 'ครู'}</td>
             <td>${t.active ? '<span class="pill-s b-ok">ใช้งาน</span>' : '<span class="pill-s b-bad">ปิดอยู่</span>'}</td>
