@@ -48,7 +48,7 @@ try:
         ctx.route(re.compile(r".*supabase-js.*"), lambda r: r.abort())
         pg = ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
         shots = []; shot = lambda n: (pg.screenshot(path=f"/tmp/ros_{len(shots):02d}_{n}.png", full_page=True), shots.append(n))
-        pg.goto(URL + "#/signup"); pg.fill("input[name=name]", "แอดมิน"); pg.fill("input[name=school]", "รร")
+        pg.goto(URL + "#/signup"); pg.fill("input[name=name]", "แอดมิน")
         pg.fill("input[name=email]", "a@t.th"); pg.fill("input[name=password]", "password123"); pg.check("input[name=ok]")
         pg.get_by_role("button", name="สร้างบัญชี").click(); expect(pg.get_by_text("เริ่มจากสร้างการสอบ")).to_be_visible()
         pg.goto(URL + "#/admin"); pg.get_by_role("button", name=re.compile("จัดการทะเบียนนักเรียน")).click()

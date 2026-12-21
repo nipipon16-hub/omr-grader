@@ -10,7 +10,7 @@ def setup(ctx):
     ctx.route(re.compile(r".*jspdf@4\.2\.1/dist/jspdf\.umd\.min\.js"), lambda r: r.fulfill(path=PL + "/jspdf/dist/jspdf.umd.min.js", content_type="application/javascript"))
     ctx.route(re.compile(r".*(fonts\.googleapis|fonts\.gstatic|supabase-js).*"), lambda r: r.abort())
 def make_exam(pg, mode):
-    pg.goto(URL + "#/signup"); pg.fill("input[name=name]", "ครู"); pg.fill("input[name=school]", "รร")
+    pg.goto(URL + "#/signup"); pg.fill("input[name=name]", "ครู")
     pg.fill("input[name=email]", f"p{mode}@t.th"); pg.fill("input[name=password]", "password123"); pg.check("input[name=ok]")
     pg.get_by_role("button", name="สร้างบัญชี").click(); expect(pg.get_by_text("เริ่มจากสร้างการสอบ")).to_be_visible()
     pg.goto(URL + "#/new"); pg.fill("#subject", "คอม"); pg.fill("#name", "ทดสอบ"); pg.fill("#n", "40"); pg.locator("#n").dispatch_event("change")

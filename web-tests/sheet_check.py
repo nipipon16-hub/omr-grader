@@ -1,9 +1,10 @@
 """เรนเดอร์กระดาษแบบใหม่ในเบราว์เซอร์ (มีตรา + หัวไทย) → บันทึก PNG + ภาพหน้าจอ"""
-import base64, re, subprocess, sys, time
+import os, base64, re, subprocess, sys, time
 from playwright.sync_api import sync_playwright, expect
 DOCS = "/home/claude/omr-grader/docs"
 OPENCV = "/home/claude/jsomr/node_modules/@techstark/opencv-js/dist/opencv.js"
 LOGO = sys.argv[1]
+SCHOOL = os.environ.get("SCHOOL", "โรงเรียนวารินชำราบ")
 srv = subprocess.Popen([sys.executable, "-m", "http.server", "8766", "-d", DOCS], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 time.sleep(1)
 try:
@@ -14,12 +15,15 @@ try:
         ctx.route(re.compile(r".*(supabase-js).*"), lambda r: r.abort())
         pg = ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
         pg.goto("http://localhost:8766/#/signup")
-        pg.fill("input[name=name]", "ครูทดสอบ"); pg.fill("input[name=school]", "โรงเรียนวารินชำราบ")
+        pg.fill("input[name=name]", "ครูทดสอบ")
         pg.fill("input[name=email]", "t@test.th"); pg.fill("input[name=password]", "password123"); pg.check("input[name=ok]")
         pg.get_by_role("button", name="สร้างบัญชี").click()
         expect(pg.get_by_text("เริ่มจากสร้างการสอบ")).to_be_visible()
-        pg.goto("http://localhost:8766/#/account"); pg.set_input_files("#logo", LOGO)
-        expect(pg.get_by_alt_text("ตราโรงเรียน")).to_be_visible()
+        # ชื่อ/ตราโรงเรียนตั้งที่ค่ากลาง (แอดมิน = ผู้ใช้คนแรก)
+        pg.goto("http://localhost:8766/#/admin"); pg.set_input_files("#s-logo", LOGO)
+        expect(pg.get_by_alt_text("ตราโรงเรียนกลาง")).to_be_visible()
+        pg.fill("#s-name", SCHOOL); pg.locator("#s-save").click(); expect(pg.locator("#toast")).to_contain_text("บันทึกชื่อโรงเรียนแล้ว")
+        pg.goto("http://localhost:8766/#/account"); expect(pg.get_by_text(SCHOOL).first).to_be_visible()
         pg.goto("http://localhost:8766/#/new")
         pg.fill("#subject", "คณิตศาสตร์"); pg.fill("#subject_code", "ค22101"); pg.fill("#class_name", "ม.2/3"); pg.fill("#name", "กลางภาค 2/2569")
         pg.get_by_role("button", name="ถัดไป: ใส่เฉลย").click()

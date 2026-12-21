@@ -11,7 +11,7 @@ wb.save("/tmp/roster_rooms.xlsx")
 srv = subprocess.Popen([sys.executable, "-m", "http.server", "8769", "-d", DOCS], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 time.sleep(1); URL = "http://localhost:8769/"
 def signup(pg, name, email):
-    pg.goto(URL + "#/signup"); pg.evaluate("localStorage.removeItem('omr_demo_session')"); pg.goto(URL + "?s=" + email + "#/signup"); pg.fill("input[name=name]", name); pg.fill("input[name=school]", "รร")
+    pg.goto(URL + "#/signup"); pg.evaluate("localStorage.removeItem('omr_demo_session')"); pg.goto(URL + "?s=" + email + "#/signup"); pg.fill("input[name=name]", name)
     pg.fill("input[name=email]", email); pg.fill("input[name=password]", "password123"); pg.check("input[name=ok]")
     pg.get_by_role("button", name="สร้างบัญชี").click(); expect(pg.get_by_text("เริ่มจากสร้างการสอบ")).to_be_visible()
 def become(pg, email):

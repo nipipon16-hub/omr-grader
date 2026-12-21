@@ -18,6 +18,7 @@ try:
         ctx = b.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2,
                             permissions=["camera"], accept_downloads=True)
         ctx.route(re.compile(r".*opencv\.js$"), lambda r: r.fulfill(path=OPENCV, content_type="application/javascript"))
+        ctx.route(re.compile(r".*xlsx\.full\.min\.js$"), lambda r: r.fulfill(path="/home/claude/jsomr/node_modules/xlsx/dist/xlsx.full.min.js", content_type="application/javascript"))
         ctx.route(re.compile(r".*(fonts\.googleapis|fonts\.gstatic|supabase-js).*"), lambda r: r.abort())
         pg = ctx.new_page()
         errors = []
@@ -28,7 +29,7 @@ try:
         pg.goto(URL); expect(pg.get_by_text("เข้าสู่ระบบเพื่อดูการสอบ")).to_be_visible(); shot("login")
         # สมัคร
         pg.get_by_role("link", name="สมัครสมาชิก").click()
-        pg.fill("input[name=name]", "ครูสมศรี"); pg.fill("input[name=school]", "โรงเรียนทดสอบ")
+        pg.fill("input[name=name]", "ครูสมศรี")
         pg.fill("input[name=email]", "somsri@test.th"); pg.fill("input[name=password]", "password123")
         pg.get_by_role("button", name="สร้างบัญชี").click()
         expect(pg.get_by_text("กรุณายอมรับเงื่อนไขก่อน")).to_be_visible()
@@ -96,10 +97,13 @@ try:
         # สรุป + ส่งออก
         pg.goto(exam_url + "/summary")
         expect(pg.get_by_text("กระจายคะแนน")).to_be_visible(); expect(pg.get_by_text("แยกตามห้อง")).to_be_visible(); shot("summary")
-        with pg.expect_download() as d: pg.get_by_role("button", name=re.compile("ส่งออกคะแนน")).click()
-        csv = open(d.value.path(), encoding="utf-8-sig").read().splitlines()
-        assert csv[0].startswith('"รหัสนักเรียน","ห้อง"') and len(csv) == 3, csv[:2]
-        assert any('"ม.2/12"' in r for r in csv[1:]) and any('"ม.2/3"' in r for r in csv[1:]), csv
+        expect(pg.get_by_role("button", name=re.compile("CSV"))).to_have_count(0)
+        with pg.expect_download() as d: pg.get_by_role("button", name=re.compile("ส่งออก Excel")).click()
+        d.value.save_as("/tmp/e2e_scores.xlsx")
+        from openpyxl import load_workbook
+        ws = load_workbook("/tmp/e2e_scores.xlsx")["คะแนน"]; rows = [[c.value for c in r] for r in ws.iter_rows()]
+        assert rows[0][:2] == ["รหัสนักเรียน", "ห้อง"] and len(rows) == 3, rows[:2]
+        assert {r[1] for r in rows[1:]} == {"ม.2/12", "ม.2/3"}, rows
         # หน้าการสอบแยกกลุ่มตามห้อง · สมุดคะแนนมี 2 ห้อง
         pg.goto(exam_url); expect(pg.locator(".room-head")).to_have_count(2); shot("exam_rooms")
         pg.goto(URL + "#/classes"); expect(pg.locator(".item b", has_text="ม.2/12")).to_be_visible(timeout=15000)
