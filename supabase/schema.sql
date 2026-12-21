@@ -224,3 +224,24 @@ drop policy if exists "students admin update" on public.students;
 create policy "students admin update" on public.students for update using (public.is_admin()) with check (public.is_admin());
 drop policy if exists "students admin delete" on public.students;
 create policy "students admin delete" on public.students for delete using (public.is_admin());
+
+-- ===== v6: วิชา/ห้องที่ครูแต่ละคนสอน (แอดมินกำหนด · ครูเห็นของตัวเอง) =====
+create table if not exists public.teaching (
+  id           bigserial primary key,
+  teacher_id   uuid not null references public.profiles(id) on delete cascade,
+  subject_code text not null default '' check (length(subject_code) <= 30),
+  subject      text not null check (length(subject) between 1 and 120),
+  class_name   text not null check (length(class_name) between 1 and 40),
+  created_at   timestamptz not null default now(),
+  unique (teacher_id, subject_code, subject, class_name)
+);
+create index if not exists teaching_teacher_idx on public.teaching (teacher_id);
+alter table public.teaching enable row level security;
+drop policy if exists "teaching read" on public.teaching;
+create policy "teaching read" on public.teaching for select using (public.is_admin() or (teacher_id = auth.uid() and public.is_active()));
+drop policy if exists "teaching admin insert" on public.teaching;
+create policy "teaching admin insert" on public.teaching for insert with check (public.is_admin());
+drop policy if exists "teaching admin update" on public.teaching;
+create policy "teaching admin update" on public.teaching for update using (public.is_admin()) with check (public.is_admin());
+drop policy if exists "teaching admin delete" on public.teaching;
+create policy "teaching admin delete" on public.teaching for delete using (public.is_admin());

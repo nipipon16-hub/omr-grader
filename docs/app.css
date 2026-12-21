@@ -187,3 +187,9 @@ table.gradebook tbody tr:nth-child(even) td { background: #FAFAFB; }
 table.edit input { min-height: 36px; padding: 4px 8px; font-size: 15px; }
 details.missing { margin: 2px 2px 8px; } details.missing summary { color: var(--warn); cursor: pointer; }
 table.gradebook td.nm { white-space: nowrap; text-align: left; }
+.chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 4px 3px 10px; border-radius: 999px; background: #EEF2FF; font-size: 14px; }
+.chip .x { border: 0; background: transparent; font-size: 16px; cursor: pointer; padding: 0 6px; color: #6B7280; }
+.teach-row { padding: 10px 0; border-bottom: 1px solid var(--line, #E5E7EB); display: flex; flex-direction: column; gap: 6px; }
+.room-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(78px, 1fr)); gap: 4px 8px; margin: 4px 0 8px; }
+.chk { display: flex; align-items: center; gap: 4px; font-size: 14px; }
+.item.sel { outline: 2px solid var(--brand, #2563EB); }

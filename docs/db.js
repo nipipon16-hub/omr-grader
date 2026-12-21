@@ -9,6 +9,7 @@
   const SUB_FIELDS = ['student_id', 'room', 'exam_set', 'score', 'max_score', 'chosen', 'correct', 'read', 'overrides', 'flags',
     'needs_review', 'created_at', 'updated_at'];
   const STU_FIELDS = ['student_id', 'name', 'class_name', 'number'];
+  const TEACH_FIELDS = ['teacher_id', 'subject_code', 'subject', 'class_name'];
   const pick = (o, keys) => Object.fromEntries(keys.filter(k => o[k] !== undefined).map(k => [k, o[k]]));
   const oldTrash = e => e.deleted_at && Date.now() - new Date(e.deleted_at).getTime() > TRASH_DAYS * 864e5;
   const matches = (e, f) => (f.class_name === undefined || (e.class_name || '') === f.class_name)
@@ -158,6 +159,11 @@
         return clean.length;
       },
       async deleteStudents(ids) { for (let i = 0; i < ids.length; i += 200) must(await sb.from('students').delete().in('student_id', ids.slice(i, i + 200))); },
+
+      // วิชา/ห้องที่ครูสอน (แอดมินเห็นทั้งหมด · ครูเห็นของตัวเอง)
+      async listTeaching() { return must(await sb.from('teaching').select('id, teacher_id, subject_code, subject, class_name').order('subject').order('class_name')); },
+      async addTeaching(rows) { must(await sb.from('teaching').upsert(rows.map(r => pick(r, TEACH_FIELDS)), { onConflict: 'teacher_id,subject_code,subject,class_name', ignoreDuplicates: true })); },
+      async deleteTeaching(ids) { must(await sb.from('teaching').delete().in('id', ids)); },
     };
   }
 
@@ -310,6 +316,14 @@
         set('omr_demo_students', all); return rows.length;
       },
       async deleteStudents(ids) { needAdmin(); const all = get('omr_demo_students', {}); ids.forEach(i => delete all[i]); set('omr_demo_students', all); },
+      async listTeaching() { await tick(); const all = get('omr_demo_teaching', []); return isAdmin() ? all : all.filter(r => profile && r.teacher_id === profile.id); },
+      async addTeaching(rows) {
+        needAdmin(); const all = get('omr_demo_teaching', []); let id = all.reduce((m, r) => Math.max(m, r.id), 0);
+        rows.forEach(r => { const k = TEACH_FIELDS.map(f => r[f]).join('|');
+          if (!all.some(x => TEACH_FIELDS.map(f => x[f]).join('|') === k)) all.push({ id: ++id, ...pick(r, TEACH_FIELDS) }); });
+        set('omr_demo_teaching', all);
+      },
+      async deleteTeaching(ids) { needAdmin(); set('omr_demo_teaching', get('omr_demo_teaching', []).filter(r => !ids.includes(r.id))); },
     };
   }
 

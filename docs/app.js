@@ -123,7 +123,7 @@
     [/^\/exam\/(\d+)$/, viewExam], [/^\/exam\/(\d+)\/key$/, viewKey], [/^\/exam\/(\d+)\/sheet$/, viewSheet],
     [/^\/exam\/(\d+)\/scan$/, viewScan], [/^\/scan$/, viewScan], [/^\/exam\/(\d+)\/summary$/, viewSummary],
     [/^\/sub\/(\d+)$/, viewSub], [/^\/sub\/(\d+)\/review$/, viewReview],
-    [/^\/classes$/, viewClasses], [/^\/class\/(.+)$/, viewClass], [/^\/data$/, viewData], [/^\/admin$/, viewAdmin], [/^\/students$/, viewStudents],
+    [/^\/classes$/, viewClasses], [/^\/class\/(.+)$/, viewClass], [/^\/data$/, viewData], [/^\/admin$/, viewAdmin], [/^\/students$/, viewStudents], [/^\/teaching$/, viewTeaching],
   ];
   async function render() {
     if (teardown) { try { teardown(); } catch (e) { /* ignore */ } teardown = null; }
@@ -378,9 +378,19 @@
     const subjects = [...new Set(all.map(e => e.subject).filter(Boolean))];
     const classes = [...new Set(all.map(e => e.class_name).filter(Boolean))];
     const st = { n: 40, c: 4, s: 1, subject: homeFilter.subject || '', subject_code: '', class_name: '', term: currentTerm(), name: '' };
+    const T = await myTeaching(), admin = db.user().role === 'admin';
+    let free = !T.length;                         // ไม่มีวิชากำหนดไว้ → กรอกเอง
+    if (T.length) { const t = T.find(x => x.subject === st.subject) || T[0]; Object.assign(st, { subject: t.subject, subject_code: t.subject_code, class_name: t.rooms.length === 1 ? t.rooms[0] : '' }); }
+    const picker = () => { const t = T.find(x => x.subject === st.subject && x.subject_code === st.subject_code) || T[0];
+      return `<label class="f">วิชาที่สอน<select id="tpick">${T.map(x => `<option value="${esc(x.key)}" ${x === t ? 'selected' : ''}>${esc([x.subject_code, x.subject].filter(Boolean).join(' '))}</option>`).join('')}</select></label>
+        <div class="row" style="align-items:flex-end">
+          <label class="f grow">ห้อง<select id="troom">${t.rooms.length > 1 ? `<option value="" ${!st.class_name ? 'selected' : ''}>ทุกห้องที่สอน (${t.rooms.length} ห้อง)</option>` : ''}${t.rooms.map(c => `<option ${c === st.class_name ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
+          <label class="f" style="width:38%">ภาคเรียน<input type="text" id="term" value="${esc(st.term || '')}" placeholder="เช่น 2/2569" autocomplete="off"></label></div>
+        <label class="f">ชื่อการสอบ<input type="text" id="name" value="${esc(st.name || '')}" placeholder="เช่น กลางภาค 1/2569"></label>
+        <p class="muted small" style="margin:0">วิชาและห้องกำหนดโดยแอดมิน${admin ? ' · <a href="#" id="tfree">กรอกเอง</a>' : ' · ถ้าไม่มีวิชาที่ต้องการ ติดต่อแอดมิน'}</p>`; };
     const draw = () => {
       $app.innerHTML = `${topbar('สร้างการสอบใหม่', '/home', undefined, I.close)}
-        ${examFields(st, subjects, classes)}
+        ${free ? examFields(st, subjects, classes) : picker()}
         <div class="col"><b style="font-size:15px">จำนวนข้อ (สูงสุด 100)</b>
           <div class="stepper"><button data-d="-5" aria-label="ลด 5 ข้อ">−</button><b>${st.n} <span class="muted small">ข้อ</span></b><button data-d="5" aria-label="เพิ่ม 5 ข้อ">+</button></div>
           <input type="number" id="n" min="1" max="100" value="${st.n}" aria-label="จำนวนข้อ"></div>
@@ -393,6 +403,11 @@
         <div class="grow"></div>
         <button class="btn" id="ok">ถัดไป: ใส่เฉลย</button>`;
       readFields(st);
+      if (!free) {
+        $('#tpick').onchange = () => { const t = T.find(x => x.key === $('#tpick').value); Object.assign(st, { subject: t.subject, subject_code: t.subject_code, class_name: t.rooms.length === 1 ? t.rooms[0] : '' }); draw(); };
+        $('#troom').onchange = () => { st.class_name = $('#troom').value; };
+        const tf = $('#tfree'); if (tf) tf.onclick = ev => { ev.preventDefault(); free = true; draw(); };
+      }
       $app.querySelectorAll('[data-d]').forEach(b => (b.onclick = () => { st.n = Math.min(100, Math.max(5, st.n + +b.dataset.d)); draw(); }));
       $('#n').onchange = e => { st.n = Math.min(100, Math.max(1, Math.round(+e.target.value || 1))); draw(); };
       $('#c').onclick = e => { const b = e.target.closest('[data-v]'); if (b) { st.c = +b.dataset.v; draw(); } };
@@ -402,6 +417,7 @@
         const subject = st.subject.trim(), name = st.name.trim();
         if (!subject) return fail('ใส่ชื่อวิชาก่อน');
         if (!name) return fail('ตั้งชื่อการสอบก่อน');
+        const bad = teachCheck(T, { subject, subject_code: st.subject_code.trim(), class_name: st.class_name.trim() }); if (bad) return fail(bad);
         $('#ok').disabled = true;
         try {
           const e = await db.createExam({ subject, subject_code: st.subject_code.trim(), class_name: st.class_name.trim(), term: st.term.trim(), name, num_questions: st.n,
@@ -433,6 +449,7 @@
     if (!v) return false;
     const p = JSON.parse(v);
     if (!p.subject || !p.name) { toast('ต้องมีวิชาและชื่อการสอบ'); return false; }
+    const bad = teachCheck(await myTeaching(), p); if (bad) { toast(bad, 4000); return false; }
     await db.updateExam(e.id, p); toast('บันทึกแล้ว'); return true;
   }
 
@@ -755,7 +772,9 @@
     let rotUrl = null;
     const rot2 = () => { if (rotUrl) return rotUrl; const r = document.createElement('canvas'); r.width = two.height; r.height = two.width;
       const gr = r.getContext('2d'); gr.translate(r.width, 0); gr.rotate(Math.PI / 2); gr.drawImage(two, 0, 0); rotUrl = r.toDataURL('image/png'); return rotUrl; };
-    const rooms = [...new Set([...ROSTER.values()].map(x => normRoom(x.class_name)))].sort((a, b) => (a || '\uffff').localeCompare(b || '\uffff', 'th', { numeric: true }));
+    let rooms = [...new Set([...ROSTER.values()].map(x => normRoom(x.class_name)))].sort((a, b) => (a || '\uffff').localeCompare(b || '\uffff', 'th', { numeric: true }));
+    const T = db.user().role === 'admin' ? [] : await myTeaching(), tt = T.length ? teachOf(T, e) : null;
+    if (T.length) rooms = rooms.filter(c => tt && tt.rooms.includes(c));     // ครูพิมพ์ได้เฉพาะห้องที่สอนวิชานี้
     let pickRoom = rooms.includes(normRoom(e.class_name)) ? normRoom(e.class_name) : rooms[0];
     const draw = () => {
       const a5 = sheetMode === 'a5x2';
@@ -780,6 +799,7 @@
           <label class="f">ห้อง<select id="ros">${rooms.map(c => `<option value="${esc(c)}" ${c === pickRoom ? 'selected' : ''}>${esc(c || 'ไม่ระบุห้อง')} (${[...ROSTER.values()].filter(x => normRoom(x.class_name) === c).length} คน)</option>`).join('')}</select></label>
           <div class="row" style="align-items:center;gap:12px"><img id="pv" alt="ตัวอย่างแผ่นแรก" style="width:96px;border:1px solid var(--line,#E5E7EB);border-radius:6px">
           <button class="btn green" id="each" style="flex:1">${I.down} ดาวน์โหลด PDF รายคน</button></div><p id="eachp" class="small muted" style="margin:0"></p>`
+          : T.length && ROSTER.size ? `<p class="muted small" style="margin:0">${tt ? `ห้องที่คุณสอนวิชานี้ (${esc(tt.rooms.join(', '))}) ยังไม่มีรายชื่อในทะเบียน` : 'วิชานี้ไม่อยู่ในรายวิชาที่แอดมินกำหนดให้คุณสอน'} — ติดต่อแอดมิน</p>`
           : `<p class="muted small" style="margin:0">ยังไม่มีทะเบียนนักเรียน — ${db.user().role === 'admin' ? '<a href="#/students">เพิ่มรายชื่อนักเรียน</a>' : 'ให้แอดมินเพิ่มรายชื่อที่หน้าทะเบียนนักเรียน'} แล้วพิมพ์กระดาษที่มีชื่อและฝนรหัสให้ทุกคนได้</p>`}</div>`;
       const roster = c => [...ROSTER.values()].filter(x => normRoom(x.class_name) === c).sort((a, b) => bySeat(a.student_id, b.student_id));
       const showPv = () => { const l = roster($('#ros').value); if (l.length) $('#pv').src = personalizeSheet(sheet, l[0]).canvas.toDataURL('image/jpeg', 0.6); };
@@ -1860,6 +1880,100 @@ ${e.subject ? e.name + ' ' : ''}(${fmt(maxOf(e))})`, w: 10, align: 'center' })),
     } finally { await w.terminate(); }
   }
 
+  // ------------------------------------------------------------------ วิชา/ห้องที่ครูสอน
+  /* "ม.2/1-5, ม.3/2" → ['ม.2/1', ..., 'ม.2/5', 'ม.3/2'] */
+  function parseRooms(text) {
+    const out = [];
+    String(text || '').split(/[,，\s]+(?=[มป]?\.?\s*\d)/).forEach(part => {
+      const m = part.trim().match(/^(ม|ป)?\.?\s*(\d{1,2})\s*\/\s*(\d{1,2})(?:\s*[-–]\s*(\d{1,2}))?$/);
+      if (!m) { const r = normRoom(part); if (r) out.push(r); return; }
+      const a = +m[3], b = m[4] ? +m[4] : a;
+      for (let k = Math.min(a, b); k <= Math.max(a, b) && k - a < 100; k++) out.push(`${m[1] === 'ป' ? 'ป' : 'ม'}.${+m[2]}/${k}`);
+    });
+    return [...new Set(out)];
+  }
+  const sortRooms = l => [...l].sort((a, b) => a.localeCompare(b, 'th', { numeric: true }));
+  /* วิชาที่ครูคนนี้สอน → [{ key, subject_code, subject, rooms: [...] }] */
+  async function myTeaching() {
+    const me = db.user(); if (!db.listTeaching) return [];
+    let rows = []; try { rows = (await db.listTeaching()).filter(r => r.teacher_id === me.id); } catch (err) { console.warn(err); }
+    const m = new Map();
+    rows.forEach(r => { const k = r.subject_code + '|' + r.subject; if (!m.has(k)) m.set(k, { key: k, subject_code: r.subject_code, subject: r.subject, rooms: [] }); m.get(k).rooms.push(normRoom(r.class_name)); });
+    return [...m.values()].map(x => ({ ...x, rooms: sortRooms(x.rooms) })).sort((a, b) => (a.subject_code + a.subject).localeCompare(b.subject_code + b.subject, 'th'));
+  }
+  const teachOf = (T, e) => T.find(t => (e.subject_code && t.subject_code === e.subject_code) || (!e.subject_code && t.subject === e.subject)) || T.find(t => t.subject === e.subject);
+  /* ครู (ไม่ใช่แอดมิน) ที่มีรายวิชากำหนดไว้: ต้องเป็นวิชา/ห้องของตัวเอง */
+  function teachCheck(T, p) {
+    if (!T.length || db.user().role === 'admin') return '';
+    const t = T.find(x => x.subject === p.subject && x.subject_code === (p.subject_code || ''));
+    if (!t) return 'เลือกได้เฉพาะวิชาที่แอดมินกำหนดให้คุณสอน';
+    if (p.class_name && !t.rooms.includes(normRoom(p.class_name))) return `วิชานี้คุณสอนเฉพาะห้อง ${t.rooms.join(', ')}`;
+    return '';
+  }
+
+  let teachSel = null;
+  async function viewTeaching() {
+    document.body.classList.add('wide');
+    if (db.user().role !== 'admin') return go('/home');
+    let rows;
+    try { rows = await db.listTeaching(); }
+    catch (err) {                                  // ฐานข้อมูลยังไม่มีตาราง teaching (ยังไม่ได้รันคำสั่งตั้งค่า v6)
+      $app.innerHTML = `${topbar('วิชา/ห้องที่ครูสอน', '/admin')}<div class="card"><b>ยังเปิดใช้ส่วนนี้ไม่ได้</b>
+        <p class="muted small">ฐานข้อมูลยังไม่มีตารางสำหรับเก็บวิชา/ห้องของครู — ให้ผู้ดูแลรันคำสั่งตั้งค่าใน Supabase (SQL Editor) ก่อน แล้วเปิดหน้านี้ใหม่</p>
+        <p class="small muted">${esc(err.message)}</p></div>`;
+      return;
+    }
+    const teachers = await db.listTeachers();
+    await loadRoster();
+    const active = teachers.filter(t => t.active).sort((a, b) => (a.name || a.email || '').localeCompare(b.name || b.email || '', 'th'));
+    if (!teachSel || !active.some(t => t.id === teachSel)) teachSel = active[0]?.id;
+    const mine = rows.filter(r => r.teacher_id === teachSel);
+    const groups = new Map(); mine.forEach(r => { const k = r.subject_code + '|' + r.subject; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); });
+    const rosterRooms = sortRooms([...new Set([...ROSTER.values()].map(x => normRoom(x.class_name)).filter(Boolean))]);
+    const subjList = [...new Map(rows.map(r => [r.subject_code + '|' + r.subject, r])).values()];
+    const label = t => esc(t.name || t.email) + (t.name && t.email ? ` <span class="muted small">${esc(t.email)}</span>` : '');
+    $app.innerHTML = `${topbar('วิชา/ห้องที่ครูสอน', '/admin')}
+      <p class="muted">กำหนดว่าครูแต่ละคนสอนวิชาอะไร ห้องไหน — ตอนสร้างการสอบ ครูจะเลือกได้เฉพาะวิชาและห้องของตัวเอง และพิมพ์กระดาษรายคนได้เฉพาะห้องที่สอน</p>
+      <div class="cols"><div class="col">
+        <div class="card"><b>ครูทั้งหมด</b><div class="list" style="margin-top:6px">${active.map(t => { const n = rows.filter(r => r.teacher_id === t.id);
+          return `<button class="item ${t.id === teachSel ? 'sel' : ''}" data-t="${t.id}"><div class="badge ${n.length ? 'b-blue' : 'b-warn'}">${new Set(n.map(r => r.subject_code + r.subject)).size}</div>
+            <div class="t"><b>${esc(t.name || t.email)}</b><span>${n.length ? `${new Set(n.map(r => r.subject_code + r.subject)).size} วิชา · ${n.length} ห้อง` : 'ยังไม่ได้กำหนด'}</span></div>${I.chev}</button>`; }).join('')}</div></div>
+      </div><div class="col">
+        ${teachSel ? `<div class="card"><b>วิชาที่ ${label(active.find(t => t.id === teachSel))} สอน</b>
+          ${groups.size ? [...groups.entries()].map(([k, l]) => `<div class="teach-row">
+            <div><b>${esc(l[0].subject_code)} ${esc(l[0].subject)}</b></div>
+            <div class="row wrap" style="gap:6px">${sortRooms(l.map(r => r.class_name)).map(c => { const r = l.find(x => x.class_name === c);
+              return `<span class="chip">${esc(c)} <button class="x" data-del="${r.id}" aria-label="เอาห้อง ${esc(c)} ออก">×</button></span>`; }).join('')}
+              <button class="btn secondary sm" data-delg="${esc(k)}" style="width:auto">ลบวิชานี้</button></div></div>`).join('') : '<p class="muted small">ยังไม่มีวิชา — เพิ่มด้านล่าง</p>'}</div>
+        <div class="card"><b>เพิ่มวิชา/ห้อง</b>
+          <div class="row" style="align-items:flex-end">
+            <label class="f" style="width:36%">รหัสวิชา<input type="text" id="tcode" list="dl-tsub" placeholder="ค22101" autocomplete="off"></label>
+            <label class="f grow">ชื่อวิชา<input type="text" id="tsub" placeholder="คณิตศาสตร์" autocomplete="off"></label></div>
+          <datalist id="dl-tsub">${subjList.map(r => `<option value="${esc(r.subject_code)}">${esc(r.subject)}</option>`).join('')}</datalist>
+          ${rosterRooms.length ? `<div class="small muted">เลือกห้อง (จากทะเบียนนักเรียน)</div>
+            <div class="room-grid">${rosterRooms.map(c => `<label class="chk"><input type="checkbox" value="${esc(c)}"> ${esc(c)}</label>`).join('')}</div>` : ''}
+          <label class="f">ห้องอื่น ๆ<input type="text" id="trooms" placeholder="เช่น ม.2/1-5, ม.3/2" autocomplete="off"></label>
+          <button class="btn" id="tadd">เพิ่มให้ครูคนนี้</button></div>` : '<div class="card"><p class="muted">ยังไม่มีบัญชีครู</p></div>'}
+      </div></div>`;
+    $app.querySelectorAll('[data-t]').forEach(b => (b.onclick = () => { teachSel = b.dataset.t; render(); }));
+    if (!teachSel) return;
+    $('#tcode').oninput = () => { const r = subjList.find(x => x.subject_code === $('#tcode').value.trim()); if (r && !$('#tsub').value) $('#tsub').value = r.subject; };
+    $('#tadd').onclick = async () => {
+      const code = $('#tcode').value.trim(), subject = $('#tsub').value.trim();
+      const rooms = [...new Set([...[...$app.querySelectorAll('.room-grid input:checked')].map(i => i.value), ...parseRooms($('#trooms').value)])];
+      if (!subject) return toast('ใส่ชื่อวิชา');
+      if (!rooms.length) return toast('เลือกห้องอย่างน้อย 1 ห้อง');
+      try { await db.addTeaching(rooms.map(c => ({ teacher_id: teachSel, subject_code: code, subject, class_name: c }))); toast(`เพิ่ม ${subject} ${rooms.length} ห้องแล้ว`); render(); }
+      catch (err) { toast(err.message); }
+    };
+    $app.querySelectorAll('[data-del]').forEach(b => (b.onclick = async () => { try { await db.deleteTeaching([+b.dataset.del]); render(); } catch (err) { toast(err.message); } }));
+    $app.querySelectorAll('[data-delg]').forEach(b => (b.onclick = async () => {
+      const l = groups.get(b.dataset.delg);
+      if (!(await confirmBox(`เอาวิชา ${l[0].subject} ออก?`, `${l.length} ห้องของครูคนนี้ (การสอบและคะแนนเดิมไม่หาย)`, 'เอาออก', true))) return;
+      try { await db.deleteTeaching(l.map(r => r.id)); render(); } catch (err) { toast(err.message); }
+    }));
+  }
+
   async function viewAdmin() {
     document.body.classList.add('wide');
     const me = db.user();
@@ -1880,6 +1994,11 @@ ${e.subject ? e.name + ' ' : ''}(${fmt(maxOf(e))})`, w: 10, align: 'center' })),
           </div>
           <label class="f">ชื่อโรงเรียน<input type="text" id="s-name" value="${esc(school.name || '')}" placeholder="เช่น โรงเรียนวารินชำราบ"></label>
           <button class="btn secondary" id="s-save">บันทึกชื่อโรงเรียน</button>
+        </div>
+        <div class="card">
+          <h2>วิชา/ห้องที่ครูสอน</h2>
+          <p class="muted small">กำหนดว่าครูแต่ละคนสอนวิชาอะไร ห้องไหน ครูจะสร้างการสอบและพิมพ์กระดาษได้เฉพาะวิชา/ห้องของตัวเอง</p>
+          <button class="btn secondary" data-go="/teaching">กำหนดวิชา/ห้องให้ครู</button>
         </div>
         <div class="card">
           <h2>ทะเบียนนักเรียน</h2>
