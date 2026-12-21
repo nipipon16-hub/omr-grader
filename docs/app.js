@@ -628,9 +628,11 @@
     g.fillStyle = ink; g.strokeStyle = ink; g.textBaseline = 'alphabetic';
     const t = (s, x, y, size, bold, align = 'left') => { g.font = `${bold ? 700 : 400} ${size}px ${FONT_TH}`; drawText(g, s, x, y, align); };
     const line = (x1, x2, y) => { g.lineWidth = 1.5; g.beginPath(); g.moveTo(x1, y); g.lineTo(x2, y); g.stroke(); };
+    const fieldAt = {};
     const field = (label, value, x, xEnd, y, size = 26) => {
       t(label, x, y, size, true);
       g.font = `700 ${size}px ${FONT_TH}`; const lx = x + textW(g, label) + 10;
+      fieldAt[label] = [lx + 8, y - 2, xEnd - lx - 14];
       line(lx, xEnd, y + 6);
       if (value) t(value, lx + 8, y - 2, size, false);
     };
@@ -703,11 +705,38 @@
     g.fillStyle = '#000';
     L.markerCenters.forEach(([cx, cy]) => g.fillRect(cx - ms / 2, cy - ms / 2, ms + 1, ms + 1));
     g.fillRect(bx, by, bw + 1, bh + 1);
+    cvs._fieldAt = fieldAt; cvs._layout = L;
     return cvs;
   }
 
   let sheetMode = (() => { try { return localStorage.getItem('omr_sheet_mode') || 'a5x2'; } catch (e) { return 'a5x2'; } })();
   let sheetTheme = (() => { try { return localStorage.getItem('omr_sheet_theme') || 'green'; } catch (e) { return 'green'; } })();
+  /* กระดาษคำตอบรายคน: เขียนชื่อ/เลขที่/ชั้น/รหัส และฝนวงรหัส + ชั้น/ห้องให้ (สีดำเข้มเสมอ ให้กล้องอ่านแน่นอน) */
+  function personalizeSheet(base, x) {
+    const L = base._layout, F = base._fieldAt, r = L.bubbleRadius;
+    const c = document.createElement('canvas'); c.width = base.width; c.height = base.height;
+    const g = c.getContext('2d'); g.drawImage(base, 0, 0); g.textBaseline = 'alphabetic';
+    const txt = (s, px, py, size, align = 'left', maxW = 0) => {
+      let sz = size; g.font = `400 ${sz}px ${FONT_TH}`;
+      while (maxW && sz > 14 && textW(g, s) > maxW) { sz--; g.font = `400 ${sz}px ${FONT_TH}`; }
+      g.fillStyle = '#111'; drawText(g, s, px, py, align);
+    };
+    const dot = ([cx, cy]) => { g.fillStyle = '#000'; g.beginPath(); g.arc(cx, cy, r - 1, 0, Math.PI * 2); g.fill(); };
+    let sid = String(x.student_id || '').replace(/\D/g, '');
+    const idOk = sid.length > 0 && sid.length <= L.idDigits;
+    if (idOk) sid = sid.padStart(L.idDigits, '0');
+    if (idOk) L.idBubbles.forEach((col, d) => { dot(col[+sid[d]]); txt(sid[d], col[0][0], 231, 26, 'center'); });
+    const m = normRoom(x.class_name).match(/^ม\.([1-6])\/(\d{1,2})$/);
+    if (L.rooms && m && +m[2] > 0) {
+      const rb = L.roomBubbles, rm = String(+m[2]).padStart(2, '0');
+      dot(rb[0][+m[1] - 1]); dot(rb[1][+rm[0]]); dot(rb[2][+rm[1]]);
+      txt(m[1], rb[0][0][0], 231, 26, 'center'); txt(rm[0], rb[1][0][0], 231, 26, 'center'); txt(rm[1], rb[2][0][0], 231, 26, 'center');
+    }
+    if (F['ชื่อ-สกุล']) txt(x.name || '', ...F['ชื่อ-สกุล'].slice(0, 2), 28, 'left', F['ชื่อ-สกุล'][2]);
+    if (F['เลขที่'] && x.number != null) txt(String(x.number), ...F['เลขที่'].slice(0, 2), 28);
+    if (F['ชั้น'] && x.class_name) txt(normRoom(x.class_name), ...F['ชั้น'].slice(0, 2), 28);
+    return { canvas: c, idOk };
+  }
   async function viewSheet(id) {
     const e = await db.getExam(id);
     $app.innerHTML = `${topbar('กระดาษคำตอบ', `/exam/${e.id}`)}${loading('กำลังสร้างกระดาษคำตอบ… (ครั้งแรกใช้เวลาสักครู่)')}`;
@@ -726,6 +755,8 @@
     let rotUrl = null;
     const rot2 = () => { if (rotUrl) return rotUrl; const r = document.createElement('canvas'); r.width = two.height; r.height = two.width;
       const gr = r.getContext('2d'); gr.translate(r.width, 0); gr.rotate(Math.PI / 2); gr.drawImage(two, 0, 0); rotUrl = r.toDataURL('image/png'); return rotUrl; };
+    const rooms = [...new Set([...ROSTER.values()].map(x => normRoom(x.class_name)))].sort((a, b) => (a || '\uffff').localeCompare(b || '\uffff', 'th', { numeric: true }));
+    let pickRoom = rooms.includes(normRoom(e.class_name)) ? normRoom(e.class_name) : rooms[0];
     const draw = () => {
       const a5 = sheetMode === 'a5x2';
       $app.innerHTML = `${topbar('กระดาษคำตอบ', `/exam/${e.id}`)}
@@ -743,7 +774,43 @@
         <button class="btn" id="pdf">${I.down} ดาวน์โหลด PDF สำหรับพิมพ์ (แนะนำ)</button>
         <div class="row wrap"><button class="btn secondary" id="print" style="flex:1">พิมพ์จากหน้านี้</button>
         <button class="btn secondary" id="png" style="flex:1">${I.down} รูป PNG</button></div>
-        <p class="muted small">บนมือถือ: กดดาวน์โหลด PDF แล้วเลือก "พิมพ์" หรือ "บันทึกไปยังไฟล์" จากเมนูแชร์ · ตอนพิมพ์ให้เห็นสี่เหลี่ยมดำครบทั้ง 4 มุม</p>`;
+        <p class="muted small">บนมือถือ: กดดาวน์โหลด PDF แล้วเลือก "พิมพ์" หรือ "บันทึกไปยังไฟล์" จากเมนูแชร์ · ตอนพิมพ์ให้เห็นสี่เหลี่ยมดำครบทั้ง 4 มุม</p>
+        <div class="card"><b>พิมพ์รายคนจากทะเบียนนักเรียน</b>
+          ${rooms.length ? `<p class="muted small" style="margin:0">ทุกแผ่นพิมพ์ชื่อ เลขที่ ชั้น และฝนวงรหัสนักเรียนกับชั้น/ห้องให้แล้ว — นักเรียนฝนแค่คำตอบ · แจกให้ตรงชื่อ</p>
+          <label class="f">ห้อง<select id="ros">${rooms.map(c => `<option value="${esc(c)}" ${c === pickRoom ? 'selected' : ''}>${esc(c || 'ไม่ระบุห้อง')} (${[...ROSTER.values()].filter(x => normRoom(x.class_name) === c).length} คน)</option>`).join('')}</select></label>
+          <div class="row" style="align-items:center;gap:12px"><img id="pv" alt="ตัวอย่างแผ่นแรก" style="width:96px;border:1px solid var(--line,#E5E7EB);border-radius:6px">
+          <button class="btn green" id="each" style="flex:1">${I.down} ดาวน์โหลด PDF รายคน</button></div><p id="eachp" class="small muted" style="margin:0"></p>`
+          : `<p class="muted small" style="margin:0">ยังไม่มีทะเบียนนักเรียน — ${db.user().role === 'admin' ? '<a href="#/students">เพิ่มรายชื่อนักเรียน</a>' : 'ให้แอดมินเพิ่มรายชื่อที่หน้าทะเบียนนักเรียน'} แล้วพิมพ์กระดาษที่มีชื่อและฝนรหัสให้ทุกคนได้</p>`}</div>`;
+      const roster = c => [...ROSTER.values()].filter(x => normRoom(x.class_name) === c).sort((a, b) => bySeat(a.student_id, b.student_id));
+      const showPv = () => { const l = roster($('#ros').value); if (l.length) $('#pv').src = personalizeSheet(sheet, l[0]).canvas.toDataURL('image/jpeg', 0.6); };
+      if (rooms.length) {
+        showPv(); $('#ros').onchange = () => { pickRoom = $('#ros').value; showPv(); };
+        $('#each').onclick = async () => {
+          const b = $('#each'), list = roster($('#ros').value), p = $('#eachp'); b.disabled = true;
+          try {
+            const { jsPDF } = await loadLib(JSPDF_URL, () => window.jspdf, 'ตัวสร้าง PDF');
+            const doc = new jsPDF({ orientation: a5 ? 'landscape' : 'portrait', unit: 'mm', format: 'a4', compress: true });
+            let bad = 0;
+            for (let i = 0; i < list.length; i += a5 ? 2 : 1) {
+              p.textContent = `กำลังสร้าง ${Math.min(i + (a5 ? 2 : 1), list.length)}/${list.length} แผ่น…`;
+              await new Promise(res => setTimeout(res, 0));
+              if (i) doc.addPage('a4', a5 ? 'landscape' : 'portrait');
+              if (a5) {
+                const pg = document.createElement('canvas'); pg.width = 3508; pg.height = 2480;
+                const gp = pg.getContext('2d'); gp.fillStyle = '#fff'; gp.fillRect(0, 0, pg.width, pg.height);
+                [list[i], list[i + 1]].forEach((x, k) => { if (!x) return; const o = personalizeSheet(sheet, x); if (!o.idOk) bad++; gp.drawImage(o.canvas, k ? pg.width - w : 0, 0, w, 2480); });
+                gp.setLineDash([24, 18]); gp.strokeStyle = '#9CA3AF'; gp.lineWidth = 3; gp.beginPath(); gp.moveTo(pg.width / 2, 0); gp.lineTo(pg.width / 2, pg.height); gp.stroke();
+                doc.addImage(pg.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, 297, 210, undefined, 'FAST');
+              } else {
+                const o = personalizeSheet(sheet, list[i]); if (!o.idOk) bad++;
+                doc.addImage(o.canvas.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, 210, 297, undefined, 'FAST');
+              }
+            }
+            p.textContent = bad ? `${bad} คนมีรหัสยาวเกิน ${sheet._layout.idDigits} หลัก — แผ่นของคนนั้นไม่ได้ฝนรหัสให้ ต้องฝนเอง` : '';
+            await deliverFile(doc.output('blob'), `กระดาษคำตอบรายคน_${safeName(examLabel(e))}_${safeName($('#ros').value || 'ไม่ระบุห้อง')}.pdf`);
+          } catch (err) { toast(err.message); } finally { b.disabled = false; if (!p.textContent.includes('ยาวเกิน')) p.textContent = ''; }
+        };
+      }
       $('#mode').onclick = ev => {
         const b = ev.target.closest('[data-v]'); if (!b) return;
         sheetMode = b.dataset.v; try { localStorage.setItem('omr_sheet_mode', sheetMode); } catch (err) { /* ignore */ }

@@ -93,6 +93,13 @@ try:
         pg.goto(e1 + "/scan"); pg.set_input_files("#file", "/tmp/photo2.jpg")
         expect(pg.locator("#last")).to_contain_text("นายสมปอง ตั้งใจ", timeout=90000); shot("scan_name")
         pg.goto(e1); expect(pg.locator(".item b", has_text="3. นายสมปอง ตั้งใจ")).to_be_visible()
+        # กระดาษคำตอบรายคน (A4 และ 2 ชุด/แผ่น)
+        for mode in ["a4", "a5x2"]:
+            pg.goto(e1 + "/sheet"); expect(pg.locator("#each")).to_be_visible(timeout=90000)
+            pg.locator(f'#mode [data-v="{mode}"]').click(); expect(pg.locator("#ros")).to_have_value("ม.2/3")
+            with pg.expect_download(timeout=90000) as d: pg.locator("#each").click()
+            d.value.save_as(f"/tmp/each_{mode}.pdf")
+        shot("sheet_each"); pg.goto(e1); expect(pg.locator(".item b", has_text="สมปอง")).to_be_visible()
         # ทะเบียนบอก ม.2/3 แต่ฝน ม.2/12 → เตือน
         expect(pg.get_by_text("ตรวจห้อง")).to_be_visible(); shot("exam_names")
         pg.locator(".item", has_text="สมปอง").click(); expect(pg.get_by_text(re.compile("ฝนห้อง ม.2/12 แต่ทะเบียนเป็น ม.2/3"))).to_be_visible()
