@@ -28,6 +28,7 @@ class Thresholds:
     filled: float = 0.40      # ความมืดขั้นต่ำที่ถือว่า "ฝน"
     faint: float = 0.08       # ต่ำกว่านี้ถือว่า "ว่าง"
     margin: float = 0.25      # ส่วนต่างระหว่างตัวมืดสุดกับอันดับ 2 ที่ยอมรับได้
+    double: float = 0.55      # วงที่ 2 เข้มถึงนี้ = ฝนหลายวงจริง (ไม่ใช่รอยลบ)
 
 
 @dataclass
@@ -97,8 +98,8 @@ def classify(dark: list[float] | np.ndarray, t: Thresholds) -> QuestionRead:
         if second < t.faint or gap >= t.margin:      # อันดับ 2 เป็นแค่รอยลบจาง ๆ
             return QuestionRead(Status.OK, best, darkness)
         return QuestionRead(Status.UNCERTAIN, best, darkness)
-    if gap >= t.margin:
-        # ฝน 2 วงแต่ต่างกันชัด (มักเป็นลบไม่สะอาด) → เดาตัวมืดสุด แต่ให้ครูยืนยัน
+    if gap >= t.margin and second < t.double:
+        # ฝน 2 วงแต่ต่างกันชัด (มักเป็นลบไม่สะอาด) → เดาตัวมืดสุด แต่ให้ครูยืนยัน (วงที่ 2 เข้มจริง = ฝนหลายวง)
         return QuestionRead(Status.UNCERTAIN, best, darkness)
     return QuestionRead(Status.MULTIPLE, None, darkness)
 
