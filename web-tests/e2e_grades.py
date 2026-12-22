@@ -41,29 +41,29 @@ try:
         def grid():
             pg.wait_for_timeout(150); return {r.locator("td").nth(1).inner_text(): [c.inner_text().split("\n")[0] for c in r.locator("td").all()[3:]] for r in pg.locator("#grading table tbody tr").all()}
         G = grid(); print(G)
-        assert G["20001"] == ["63", "7.5", "10", "80.5", "4"], G["20001"]       # 80.5 → ปัด 81 → 4
-        assert G["20002"] == ["35", "5", "10", "50", "1"], G["20002"]
-        assert G["20003"] == ["-", "-", "-", "-", "-"], G["20003"]
-        assert G["20004"] == ["70", "10", "0", "80", "4"], G["20004"]            # ขาดปลายภาค นับ 0
-        expect(pg.locator("#grading")).to_contain_text("เกรด 4: 2 · เกรด 1: 1")
+        # รวม 3 การสอบ (เต็ม 60) → ร้อยละ → เกรด (ปัดเศษ)
+        assert G["20001"] == ["18", "15", "10", "43", "71.67", "3"], G["20001"]     # 71.67 → 72 → 3
+        assert G["20002"] == ["10", "10", "10", "30", "50", "1"], G["20002"]
+        assert G["20003"] == ["-", "-", "-", "-", "-", "-"], G["20003"]
+        assert G["20004"] == ["20", "20", "-", "40", "66.67", "2.5"], G["20004"]    # ขาดปลายภาค นับ 0
+        expect(pg.locator("#grading")).to_contain_text("ร้อยละ = คะแนนรวม 3 การสอบ ÷ คะแนนเต็มรวม 60")
+        expect(pg.locator("#grading")).not_to_contain_text("คะแนนเก็บ")
         pg.locator("#g-set summary").click()
-        pg.locator('[data-cut="0"]').fill("81"); pg.locator('[data-cut="0"]').dispatch_event("change")
-        assert grid()["20001"][4] == "4" and grid()["20004"][4] == "3.5"
-        pg.locator("#g-round").uncheck(); assert grid()["20001"][4] == "3.5"     # 80.5 < 81
-        pg.locator("#g-r").check(); assert grid()["20004"][4] == "ร"
-        pg.locator('[data-w="0"]').fill("80"); pg.locator('[data-w="0"]').dispatch_event("change"); pg.locator('[data-w="2"]').fill("10"); pg.locator('[data-w="2"]').dispatch_event("change")
-        assert grid()["20002"][:4] == ["40", "5", "5", "50"], grid()["20002"]
-        pg.locator("#g-save").click(); expect(pg.locator("#toast")).to_contain_text("บันทึกการตั้งค่าเกรดแล้ว")
+        pg.locator('[data-cut="2"]').fill("72"); pg.locator('[data-cut="2"]').dispatch_event("change")
+        assert grid()["20001"][5] == "3"                                            # ปัดเป็น 72 → ยัง 3
+        pg.locator("#g-round").uncheck(); assert grid()["20001"][5] == "2.5"        # 71.67 < 72
+        pg.locator("#g-r").check(); assert grid()["20004"][5] == "ร"
+        pg.locator("#g-save").click(); expect(pg.locator("#toast")).to_contain_text("บันทึกเกณฑ์ตัดเกรดแล้ว")
         pg.screenshot(path="/tmp/grades.png", full_page=True)
-        # โหลดใหม่ → ใช้การตั้งค่าที่บันทึก
         pg.goto(URL + "?r=2#/classes"); pg.locator("button.item", has_text="ม.2/3").click()
-        expect(pg.locator("#grading table tbody tr")).to_have_count(4, timeout=15000); assert grid()["20004"][4] == "ร" and grid()["20002"][0] == "40"
+        expect(pg.locator("#grading table tbody tr")).to_have_count(4, timeout=15000)
+        assert grid()["20004"][5] == "ร" and grid()["20001"][5] == "2.5"           # เกณฑ์ที่บันทึกไว้
         with pg.expect_download() as d: pg.locator("#g-xlsx").click()
         d.value.save_as("/tmp/grades.xlsx"); w = load_workbook("/tmp/grades.xlsx")
-        rows = [[c.value for c in r] for r in w["สำหรับกรอก SGS"].iter_rows()]; print(rows)
-        assert rows[0] == ["เลขที่", "เลขประจำตัว", "ชื่อ-สกุล", "คะแนนเก็บ (80)", "กลางภาค (10)", "ปลายภาค (10)", "รวม (100)", "เกรด"], rows[0]
-        assert rows[1][1:] == ["20001", "นายเอ หนึ่ง", 72, 7.5, 5, 84.5, "4"], rows[1]
-        assert rows[4][-1] == "ร" and w.sheetnames == ["สำหรับกรอก SGS", "รายละเอียด", "เกณฑ์"]
+        rows = [[c.value for c in r] for r in w["เกรด"].iter_rows()]; print(rows)
+        assert rows[0] == ["เลขที่", "เลขประจำตัว", "ชื่อ-สกุล", "เก็บคะแนน 1 (20)", "กลางภาค (20)", "ปลายภาค (20)", "รวม (60)", "ร้อยละ", "เกรด"], rows[0]
+        assert rows[1][1:] == ["20001", "นายเอ หนึ่ง", 18, 15, 10, 43, 71.67, "2.5"], rows[1]
+        assert rows[4][-1] == "ร" and w.sheetnames == ["เกรด", "เกณฑ์"]
         with pg.expect_download(timeout=60000) as d: pg.locator("#g-pdf").click()
         d.value.save_as("/tmp/grades.pdf")
         assert not errs, errs
