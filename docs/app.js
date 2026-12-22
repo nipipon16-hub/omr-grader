@@ -135,7 +135,7 @@
     if (auth && !db.user()) return go('/login');
     if (!auth && db.user()) return go('/home');
     $app.innerHTML = loading(); window.scrollTo(0, 0);
-    try { if (auth) await loadRoster(); await fn(...m.slice(1)); }
+    try { if (auth) await loadRoster(); await fn(...m.slice(1)); updateNetBar(); }
     catch (e) {
       console.error(e);
       $app.innerHTML = `${topbar('เกิดข้อผิดพลาด', '/home')}<div class="err">${esc(e.message)}</div>
@@ -233,6 +233,28 @@
   /* ชื่อ/ตราโรงเรียน: ใช้ค่ากลางที่แอดมินตั้งเท่านั้น (ที่เดียว) */
   const schoolName = () => ((db.school && db.school()) || {}).name || '';
   const schoolLogo = () => ((db.school && db.school()) || {}).logo || null;
+  /* ---- ออฟไลน์: แถบบอกจำนวนผลที่รอส่ง + ส่งเองเมื่อกลับมาออนไลน์ */
+  function updateNetBar() {
+    let bar = document.getElementById('netbar');
+    const n = db.pending ? db.pending() : 0, off = navigator.onLine === false;
+    if (!n && !off) { if (bar) bar.remove(); return; }
+    if (!bar) { bar = document.createElement('div'); bar.id = 'netbar'; document.body.appendChild(bar); }
+    bar.innerHTML = `${off ? 'ไม่มีอินเทอร์เน็ต — สแกนต่อได้ ผลจะเก็บไว้ในเครื่อง' : 'มีผลที่ยังไม่ได้ส่งขึ้นระบบ (เน็ตไม่เสถียร)'}${n ? ` · <b>รอส่ง ${n} แผ่น</b>` : ''}
+      ${n && !off ? '<button id="netsync">ส่งตอนนี้</button>' : ''}`;
+    const b = document.getElementById('netsync'); if (b) b.onclick = () => syncNow(true);
+  }
+  let syncing = false;
+  async function syncNow(manual) {
+    updateNetBar();
+    if (syncing || !db.syncQueue || !db.pending || !db.pending() || navigator.onLine === false) return;
+    syncing = true;
+    try {
+      const r = await db.syncQueue();
+      if (r.sent) { toast(`ส่งผลที่เก็บไว้ในเครื่อง ${r.sent} แผ่นแล้ว${r.left ? ` · เหลือ ${r.left}` : ''}`, 4000); if (!document.body.classList.contains('camera')) render(); }
+      else if (manual && r.left) toast('ยังส่งไม่ได้ ตรวจสอบอินเทอร์เน็ต');
+    } catch (e) { toast('ส่งผลที่ค้างไม่สำเร็จ: ' + e.message, 5000); }
+    finally { syncing = false; updateNetBar(); }
+  }
   async function viewAccount() {
     const u = db.user();
     $app.innerHTML = `${topbar('บัญชีของฉัน', '/home')}
@@ -906,6 +928,7 @@
         const owner = ctx.exams.find(e => sheetCode(e) === code);
         if (!owner) throw new UserError(`กระดาษนี้ (รหัส ${code}) ไม่ใช่ของการสอบใดในบัญชีคุณ`);
         if (!target) target = owner;
+        else if (owner.id !== target.id && ctx.batch) target = owner;     // สแกนทีละปึก: แยกเข้าการสอบที่ถูกเอง
         else if (owner.id !== target.id) {
           const v = await modal(`<h2>กระดาษผิดการสอบ</h2>
             <p>แผ่นนี้เป็นของ <b>${esc(examLabel(owner))}</b></p><p class="muted">ไม่ใช่ ${esc(examLabel(target))} ที่เปิดอยู่</p>
@@ -916,11 +939,11 @@
         }
       } else if (!target) throw new UserError('กระดาษรุ่นเก่าไม่มีรหัสการสอบ — เปิดการสอบนั้นแล้วกดสแกนจากในนั้น');
       if (!hasKey(target)) throw new UserError(`"${examLabel(target)}" ยังไม่ได้ใส่เฉลย`);
-      const r = await saveRead(target, readWarped(O, warped, target));
+      const r = await saveRead(target, readWarped(O, warped, target), ctx);
       return { ...r, exam: target, moved: ctx.exam && target.id !== ctx.exam.id };
     } finally { warped.delete(); }
   }
-  async function saveRead(exam, read) {
+  async function saveRead(exam, read, ctx = {}) {
     let sid = read.studentId;
     const existing = sid.includes('?') ? null : await db.findSub(exam.id, sid);
     if (sid.includes('?')) {                 // รหัสอ่านไม่ครบ: ตั้งรหัสชั่วคราวไม่ให้ชนกัน แล้วให้ครูแก้
@@ -928,13 +951,64 @@
     }
     const fields = { ...gradeFields(exam, read, {}, sid), read, overrides: {} };
     if (existing) {
-      const v = await modal(`<h2>รหัส ${esc(sid)} สแกนไปแล้ว</h2>
+      // สแกนทีละปึก: ถามครั้งเดียวแล้วใช้กับทุกแผ่นที่ซ้ำในปึกนั้น
+      const v = ctx.dup || await modal(`<h2>รหัส ${esc(sid)} สแกนไปแล้ว</h2>
         <p class="muted">คะแนนเดิม ${fmt(existing.score)} · คะแนนใหม่ ${fmt(fields.score)}</p>
-        <button class="btn" data-v="replace">ใช้ผลใหม่แทน</button><button class="btn secondary" data-v="">เก็บผลเดิม</button>`);
-      if (v !== 'replace') return { row: existing, skipped: true };
+        <button class="btn" data-v="replace">ใช้ผลใหม่แทน</button><button class="btn secondary" data-v="">เก็บผลเดิม</button>
+        ${ctx.batch ? '<label class="chk" style="justify-content:center;margin-top:4px"><input type="checkbox" id="dup-all" checked> ใช้คำตอบนี้กับทุกแผ่นที่ซ้ำในปึกนี้</label>' : ''}`,
+        ctx.batch ? (m, done) => m.querySelectorAll('[data-v]').forEach(b => b.addEventListener('click', () => {
+          if (m.querySelector('#dup-all').checked) ctx.dup = b.dataset.v || 'keep'; }, true)) : undefined);
+      if (v !== 'replace') return { row: existing, skipped: true, dup: true };
       return { row: await db.updateSub(existing.id, fields), replaced: true };
     }
     return { row: await db.insertSub({ exam_id: exam.id, ...fields }) };
+  }
+
+  /* ---------------------------------------------------------------- สแกนทีละปึก (PDF จากเครื่องถ่ายเอกสาร)
+     แต่ละหน้า: แนวตั้ง = 1 แผ่น · แนวนอน = 2 แผ่น (ซ้าย/ขวา) · แนวตั้งที่หาไม่เจอ = 2 แผ่นแบบหมุน (บน/ล่าง) */
+  function matsOfPage(cv, page) {
+    const land = page.cols > page.rows, out = [];
+    const half = (r, rot) => { const roi = page.roi(r), m = roi.clone(); roi.delete(); if (rot) cv.rotate(m, m, cv.ROTATE_90_COUNTERCLOCKWISE); return m; };
+    if (land) {
+      const w = Math.floor(page.cols / 2);
+      out.push(() => half(new cv.Rect(0, 0, w, page.rows)), () => half(new cv.Rect(w, 0, page.cols - w, page.rows)));
+    } else {
+      const h = Math.floor(page.rows / 2);
+      out.push(() => half(new cv.Rect(0, 0, page.cols, h), true), () => half(new cv.Rect(0, h, page.cols, page.rows - h), true));
+    }
+    return { land, halves: out };
+  }
+  async function scanPdfBatch(O, file, ctx, onProgress) {
+    const cv = window.cv, pdfjs = await loadLib(PDFJS_URL, () => window.pdfjsLib, 'ตัวอ่าน PDF');
+    pdfjs.GlobalWorkerOptions.workerSrc = PDFJS_WORKER;
+    const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+    const res = { ok: [], review: 0, dup: 0, moved: 0, fail: [], pages: doc.numPages };
+    ctx = { ...ctx, batch: true };
+    const one = async (mat, label) => {
+      try { const r = await scanMat(O, mat, ctx); if (r.dup) res.dup++; else { res.ok.push(r); if (r.row.needs_review) res.review++; if (r.moved) res.moved++; } return true; }
+      catch (e) { if (e instanceof O.SheetNotFoundError) return false; res.fail.push(`${label}: ${e.message}`); return true; }
+    };
+    for (let p = 1; p <= doc.numPages; p++) {
+      onProgress(`หน้า ${p}/${doc.numPages} · ตรวจแล้ว ${res.ok.length} แผ่น`);
+      const page = await doc.getPage(p), vp0 = page.getViewport({ scale: 1 }), vp = page.getViewport({ scale: 2400 / Math.max(vp0.width, vp0.height) });
+      const cvs = document.createElement('canvas'); cvs.width = vp.width; cvs.height = vp.height;
+      const g = cvs.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cvs.width, cvs.height);
+      await page.render({ canvasContext: g, viewport: vp }).promise;
+      const mat = cv.imread(cvs);
+      try {
+        const { land, halves } = matsOfPage(cv, mat);
+        let found = false;
+        if (!land) found = await one(mat, `หน้า ${p}`);                 // แนวตั้ง: ลองทั้งหน้าก่อน
+        if (!found) {                                                       // 2 แผ่นต่อหน้า
+          let any = false;
+          for (const [k, make] of halves.entries()) { const m = make(); try { if (await one(m, `หน้า ${p} ${land ? (k ? 'ขวา' : 'ซ้าย') : (k ? 'ล่าง' : 'บน')}`)) any = true; } finally { m.delete(); } }
+          if (!any && land) { const m = mat.clone(); cv.rotate(m, m, cv.ROTATE_90_CLOCKWISE); try { any = await one(m, `หน้า ${p}`); } finally { m.delete(); } }
+          if (!any) res.fail.push(`หน้า ${p}: หากระดาษไม่เจอ (เห็นสี่เหลี่ยมดำไม่ครบ 4 มุม)`);
+        }
+      } finally { mat.delete(); }
+      await new Promise(r => setTimeout(r, 0));
+    }
+    return res;
   }
 
   // ------------------------------------------------------------------ สแกน
@@ -954,7 +1028,7 @@
         <div class="msg" id="msg">กำลังเปิดกล้อง…</div></div>
       <div id="last"></div>
       <div class="shutter-row">
-        <label class="side" style="cursor:pointer">${I.photo}<br>เลือกรูป<input type="file" id="file" accept="image/*" class="hidden" multiple></label>
+        <label class="side" style="cursor:pointer">${I.photo}<br>รูป / PDF<input type="file" id="file" accept="image/*,application/pdf,.pdf" class="hidden" multiple></label>
         <button class="shutter" id="shot" aria-label="ถ่ายเอง"><span></span></button>
         <button class="side-btn" data-go="${back}">เสร็จ</button>
       </div>`;
@@ -979,7 +1053,9 @@
     const showLast = (row, note, ex) => {
       const cls = row.needs_review ? 'b-warn' : 'b-ok';
       if (ex && (!exam || ex.id !== exam.id)) note = (note ? note + ' · ' : '') + (ex.subject || ex.name) + (ex.class_name ? ' ' + ex.class_name : '');
-      $('#last').innerHTML = `<button class="last" data-go="/sub/${row.id}"><div class="badge ${cls}">${fmt(row.score)}</div>
+      if (row._queued) note = (note ? note + ' · ' : '') + 'เก็บในเครื่อง รอส่ง';
+      updateNetBar();
+      $('#last').innerHTML = `<button class="last" ${row._queued ? '' : `data-go="/sub/${row.id}"`}><div class="badge ${cls}">${fmt(row.score)}</div>
         <div class="col" style="gap:0;flex:1"><b>${nameOf(row.student_id) ? esc(nameOf(row.student_id)) + ' · ' : ''}รหัส ${esc(row.student_id)}${row.room ? ' · ' + esc(row.room) : ''}${note ? ' · ' + note : ''}</b>
         <span class="small" style="color:${row.needs_review ? '#FCD34D' : '#D1D5DB'}">${fmt(row.score)}/${fmt(row.max_score)}${row.needs_review ? ' · มีข้อให้ครูดู' : ''}</span></div>
         <b class="small">ดู ›</b></button>`;
@@ -1008,6 +1084,21 @@
     fileHandler = async () => {
       const files = pendingFiles || []; pendingFiles = null;
       for (const f of files) {
+        if (/\.pdf$/i.test(f.name) || f.type === 'application/pdf') {          // ปึกจากเครื่องถ่ายเอกสาร
+          busy = true;
+          try {
+            const r = await scanPdfBatch(O, f, ctx, t => setMsg(`${f.name} · ${t}`));
+            r.ok.forEach(bump); if (r.ok.length) showLast(r.ok[r.ok.length - 1].row, 'แผ่นล่าสุดจาก PDF', r.ok[r.ok.length - 1].exam);
+            await modal(`<h2>ตรวจ PDF เสร็จแล้ว</h2><p class="muted small">${esc(f.name)} · ${r.pages} หน้า</p>
+              <div class="stats"><div class="stat"><span class="muted small">ตรวจแล้ว</span><b>${r.ok.length}</b></div>
+              <div class="stat"><span class="muted small">มีข้อให้ครูดู</span><b>${r.review}</b></div>
+              <div class="stat"><span class="muted small">ซ้ำ (เก็บผลเดิม)</span><b>${r.dup}</b></div></div>
+              ${r.moved ? `<p class="small">${r.moved} แผ่นเป็นของการสอบอื่น — แยกเข้าการสอบที่ถูกให้แล้ว</p>` : ''}
+              ${r.fail.length ? `<p class="small warn-txt"><b>ตรวจไม่ได้ ${r.fail.length} รายการ:</b><br>${r.fail.map(esc).join('<br>')}</p>` : ''}
+              <button class="btn" data-v="ok">ตกลง</button>`);
+          } catch (e) { toast(`${f.name}: ${e.message}`, 5000); } finally { busy = false; }
+          continue;
+        }
         setMsg('กำลังตรวจ ' + f.name);
         try {
           const mat = await fileToMat(f);
@@ -1240,7 +1331,7 @@
     setTimeout(() => URL.revokeObjectURL(u), 60000);
   }
   const canvasBlob = (c, type = 'image/png', q) => new Promise(res => c.toBlob(res, type, q));
-  const safeName = s => String(s).replace(/[^\p{L}\p{N}_.-]+/gu, '_').replace(/_+/g, '_').replace(/^_|_$/g, '') || 'export';
+  const safeName = s => String(s).normalize('NFC').replace(/[^\p{L}\p{M}\p{N}_.-]+/gu, '_').replace(/_+/g, '_').replace(/^_|_$/g, '') || 'export';   // \p{M}: เก็บสระ/วรรณยุกต์ไทย
   function examSheets(e, subs) {
     const res = subs.map(s => ({ score: +s.score, maxScore: +s.max_score, chosen: s.chosen, correct: s.correct }));
     const S = G.summarize(res) || { count: 0, maxScore: '', mean: 0, sd: 0, median: '', min: '', max: '' };
@@ -1331,7 +1422,9 @@
         <button class="btn green" id="xlsx" style="flex:1">${I.down} ส่งออก Excel</button>
         <button class="btn" id="pdf" style="flex:1">${I.down} ส่งออก PDF</button>
         ${own.length ? '<button class="btn danger" id="del" style="flex:1">ย้ายทั้งห้องไปถังขยะ</button>' : ''}
-      </div>`;
+      </div>
+      <div id="grading"></div>`;
+    renderGrading($('#grading'), g);
     $('#xlsx').onclick = async () => {
       const b = $('#xlsx'); b.disabled = true;
       try {
@@ -1642,6 +1735,99 @@ ${e.subject ? e.name + ' ' : ''}(${fmt(maxOf(e))})`, w: 10, align: 'center' })),
         ['ร้อยละสูงสุด / ต่ำสุด', st ? `${fmt(st.max)} / ${fmt(st.min)}` : '-'], [`ผ่านเกณฑ์ร้อยละ ${PASS * 100}`, `${p} คน`], ['ไม่ผ่านเกณฑ์', `${pcts.length - p} คน`]] };
   }
 
+  // ------------------------------------------------------------------ ตัดเกรด (ต่อ วิชา × ห้อง × ภาคเรียน)
+  const GRADE_DEFAULT = () => ({
+    cats: [{ id: 'c', name: 'คะแนนเก็บ', weight: 70 }, { id: 'm', name: 'กลางภาค', weight: 10 }, { id: 'f', name: 'ปลายภาค', weight: 20 }],
+    cuts: [[80, '4'], [75, '3.5'], [70, '3'], [65, '2.5'], [60, '2'], [55, '1.5'], [50, '1'], [0, '0']],
+    missing: 'zero', round: true, exams: {} });
+  const guessCat = e => (/ปลาย/.test(e.name) ? 'f' : /กลาง/.test(e.name) ? 'm' : 'c');
+  const subjOf = e => e.subject || e.name;
+  /* คะแนนหมวด = คะแนนรวมของการสอบในหมวด ÷ คะแนนเต็มรวม × น้ำหนัก · รวม = ผลรวมหมวด ÷ น้ำหนักรวม × 100 */
+  function computeGrades(g, subject, cfg) {
+    const sub = { ...g, exams: g.exams.filter(e => subjOf(e) === subject) };
+    const { exams, rows, maxOf } = gradebookData(sub);
+    const catOf = e => cfg.exams[e.id] || guessCat(e);
+    const cats = cfg.cats.map(c => ({ ...c, exams: exams.filter(e => catOf(e) === c.id) })).filter(c => c.exams.length);
+    const wsum = cats.reduce((a, c) => a + (+c.weight || 0), 0) || 1;
+    const out = rows.map(r => {
+      let missing = 0;
+      const cs = cats.map(c => {
+        let sc = 0, mx = 0;
+        c.exams.forEach(e => { const s = r.sc[exams.indexOf(e)]; mx += maxOf(e); if (s) sc += +s.score; else missing++; });
+        return mx ? (sc / mx) * (+c.weight || 0) : 0;
+      });
+      const total = (cs.reduce((a, b) => a + b, 0) / wsum) * 100;
+      const t = cfg.round ? Math.round(total) : total;
+      const grade = missing && cfg.missing === 'r' ? 'ร' : (cfg.cuts.slice().sort((a, b) => b[0] - a[0]).find(([c]) => t >= c) || [0, '0'])[1];
+      return { sid: r.sid, cs, total, grade, missing, none: r.missing === exams.length };
+    });
+    const dist = {}; out.filter(r => !r.none).forEach(r => { dist[r.grade] = (dist[r.grade] || 0) + 1; });
+    return { exams, cats, wsum, rows: out, dist, catOf };
+  }
+  async function renderGrading(box, g) {
+    const subjects = [...new Set(g.exams.map(subjOf))].sort((a, b) => a.localeCompare(b, 'th'));
+    if (!subjects.length) { box.innerHTML = ''; return; }
+    let subject = box.dataset.subject && subjects.includes(box.dataset.subject) ? box.dataset.subject : subjects[0];
+    const key = () => ({ subject, class_name: g.c || '', term: g.t || '' });
+    let cfg = { ...GRADE_DEFAULT(), ...((await db.getGradeSettings(key()).catch(() => null)) || {}) };
+    let rt = 0; const redraw = () => { clearTimeout(rt); rt = setTimeout(draw, 0); };   // เลื่อนวาดใหม่ ไม่ให้ชนกับ blur ของช่องที่กำลังแก้
+    const draw = () => {
+      const R = computeGrades(g, subject, cfg), gradesOrder = cfg.cuts.map(c => c[1]).concat(cfg.missing === 'r' ? ['ร'] : []);
+      box.innerHTML = `<div class="card"><div class="row between" style="align-items:center"><b>ตัดเกรด</b>
+          ${subjects.length > 1 ? `<select id="g-subj" style="width:auto">${subjects.map(x => `<option ${x === subject ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>` : `<span class="muted small">${esc(subject)}</span>`}</div>
+        <details id="g-set"${box.dataset.open ? ' open' : ''}><summary class="small"><b>ตั้งค่าสัดส่วนคะแนนและเกณฑ์</b> — ${R.cats.map(c => `${esc(c.name)} ${c.weight}`).join(' : ')}${R.wsum !== 100 ? ` <span class="warn-txt">(รวม ${R.wsum} → ปรับเป็น 100)</span>` : ''}</summary>
+          <div class="small muted" style="margin-top:8px">การสอบแต่ละครั้งนับเป็นหมวดไหน</div>
+          ${R.exams.map(e => `<div class="row" style="align-items:center;gap:8px;margin:4px 0"><span style="flex:1">${esc(e.name)}</span>
+            <select data-ex="${e.id}" style="width:auto">${cfg.cats.map(c => `<option value="${c.id}" ${R.catOf(e) === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>`).join('')}
+          <div class="small muted" style="margin-top:8px">น้ำหนักแต่ละหมวด (รวมควรเป็น 100)</div>
+          <div class="row wrap" style="gap:8px">${cfg.cats.map((c, i) => `<label class="f" style="width:110px">${esc(c.name)}<input type="number" min="0" max="100" data-w="${i}" value="${c.weight}"></label>`).join('')}</div>
+          <div class="small muted" style="margin-top:8px">เกณฑ์ตัดเกรด (คะแนนรวมตั้งแต่ … ได้เกรด)</div>
+          <div class="cut-grid">${cfg.cuts.map(([c, gr], i) => `<label class="chk"><input type="number" min="0" max="100" data-cut="${i}" value="${c}" style="width:78px"> → <b>${esc(gr)}</b></label>`).join('')}</div>
+          <label class="chk"><input type="checkbox" id="g-round" ${cfg.round ? 'checked' : ''}> ปัดเศษคะแนนรวมเป็นจำนวนเต็มก่อนตัดเกรด (.5 ปัดขึ้น)</label>
+          <label class="chk"><input type="checkbox" id="g-r" ${cfg.missing === 'r' ? 'checked' : ''}> ขาดสอบครั้งใดครั้งหนึ่ง → ให้ "ร" (ไม่ติ๊ก = นับครั้งที่ขาดเป็น 0)</label>
+          <button class="btn sm" id="g-save" style="width:auto;margin-top:6px">บันทึกการตั้งค่า</button></details>
+        <div class="table-wrap"><table class="t grades">
+          <thead><tr><th>เลขที่</th><th>รหัส</th><th>ชื่อ-สกุล</th>${R.cats.map(c => `<th>${esc(c.name)}<br><span class="muted small">(${c.weight})</span></th>`).join('')}<th>รวม<br><span class="muted small">(100)</span></th><th>เกรด</th></tr></thead>
+          <tbody>${R.rows.map(r => `<tr class="${r.none ? 'muted' : ''}"><td>${numOf(r.sid) ?? ''}</td><td>${esc(r.sid)}</td><td class="nm">${esc(nameOf(r.sid))}</td>
+            ${r.cs.map(v => `<td>${r.none ? '-' : fmt(Math.round(v * 100) / 100)}</td>`).join('')}<td><b>${r.none ? '-' : fmt(Math.round(r.total * 100) / 100)}</b></td>
+            <td><b>${r.none ? '-' : esc(r.grade)}</b>${r.missing && !r.none ? `<br><span class="small warn-txt">ขาด ${r.missing}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>
+        <p class="small">${gradesOrder.filter(x => R.dist[x]).map(x => `เกรด ${esc(x)}: <b>${R.dist[x]}</b>`).join(' · ') || 'ยังไม่มีคะแนน'}</p>
+        <div class="row wrap"><button class="btn green" id="g-xlsx" style="flex:1">${I.down} Excel สำหรับกรอก SGS</button><button class="btn" id="g-pdf" style="flex:1">${I.down} PDF แบบสรุปผลการเรียน</button></div></div>`;
+      const s = box.querySelector('#g-subj'); if (s) s.onchange = async () => { box.dataset.subject = s.value; renderGrading(box, g); };
+      box.querySelector('#g-set').ontoggle = ev => { box.dataset.open = ev.target.open ? '1' : ''; };
+      box.querySelectorAll('[data-ex]').forEach(el => (el.onchange = () => { cfg.exams[el.dataset.ex] = el.value; redraw(); }));
+      box.querySelectorAll('[data-w]').forEach(el => (el.onchange = () => { cfg.cats[+el.dataset.w].weight = Math.max(0, +el.value || 0); redraw(); }));
+      box.querySelectorAll('[data-cut]').forEach(el => (el.onchange = () => { cfg.cuts[+el.dataset.cut][0] = Math.max(0, Math.min(100, +el.value || 0)); redraw(); }));
+      box.querySelector('#g-round').onchange = ev => { cfg.round = ev.target.checked; redraw(); };
+      box.querySelector('#g-r').onchange = ev => { cfg.missing = ev.target.checked ? 'r' : 'zero'; redraw(); };
+      box.querySelector('#g-save').onclick = async () => { try { await db.saveGradeSettings(key(), cfg); toast('บันทึกการตั้งค่าเกรดแล้ว'); } catch (err) { toast(err.message, 5000); } };
+      const title = `${subject}_${g.c || 'ไม่ระบุห้อง'}${g.t ? '_' + g.t : ''}`;
+      box.querySelector('#g-xlsx').onclick = async () => {
+        const head = ['เลขที่', 'เลขประจำตัว', 'ชื่อ-สกุล', ...R.cats.map(c => `${c.name} (${c.weight})`), 'รวม (100)', 'เกรด'];
+        await downloadXlsx(`เกรด_${safeName(title)}.xlsx`, [
+          { name: 'สำหรับกรอก SGS', rows: [head, ...R.rows.map(r => [numOf(r.sid) ?? '', r.sid, nameOf(r.sid), ...r.cs.map(v => (r.none ? '' : Math.round(v * 100) / 100)), r.none ? '' : Math.round(r.total * 100) / 100, r.none ? '' : r.grade])] },
+          { name: 'รายละเอียด', rows: [['เลขที่', 'เลขประจำตัว', 'ชื่อ-สกุล', ...R.exams.map(e => `${e.name} [${cfg.cats.find(c => c.id === R.catOf(e)).name}]`)],
+            ...R.rows.map(r => { const gr = gradebookData({ ...g, exams: R.exams }).rows.find(x => x.sid === r.sid); return [numOf(r.sid) ?? '', r.sid, nameOf(r.sid), ...gr.sc.map(s2 => (s2 ? +s2.score : ''))]; })] },
+          { name: 'เกณฑ์', rows: [['หมวด', 'น้ำหนัก'], ...R.cats.map(c => [c.name, c.weight]), [], ['คะแนนรวมตั้งแต่', 'เกรด'], ...cfg.cuts, [], ['ปัดเศษก่อนตัดเกรด', cfg.round ? 'ใช่' : 'ไม่'], ['ขาดสอบ', cfg.missing === 'r' ? 'ให้ ร' : 'นับเป็น 0']] },
+        ]);
+      };
+      box.querySelector('#g-pdf').onclick = async () => {
+        const b = box.querySelector('#g-pdf'); b.disabled = true;
+        try {
+          await makePdfReport(`สรุปผลการเรียน_${safeName(title)}.pdf`, [{
+            title: 'แบบสรุปผลการเรียน', term: g.t, short: `ชั้น ${g.c || '-'} · ${subject}`, landscape: R.cats.length > 3,
+            info: [['รายวิชา', subject], ['ชั้น', g.c || 'ไม่ระบุ'], ['สัดส่วนคะแนน', R.cats.map(c => c.weight).join(' : ')], ['ครูผู้สอน', teacherName()]],
+            columns: [{ h: 'เลขที่', w: 7, align: 'center' }, { h: 'เลขประจำตัว', w: 12, align: 'center' }, { h: 'ชื่อ - นามสกุล', w: 32 },
+              ...R.cats.map(c => ({ h: `${c.name}\n(${c.weight})`, w: 11, align: 'center' })), { h: 'รวม\n(100)', w: 10, align: 'center', bold: true }, { h: 'เกรด', w: 8, align: 'center', bold: true }],
+            rows: R.rows.map(r => ({ muted: r.none, cells: [numOf(r.sid) ?? '', r.sid, nameOf(r.sid), ...r.cs.map(v => (r.none ? '-' : fmt(Math.round(v * 100) / 100))), r.none ? '-' : fmt(Math.round(r.total * 100) / 100), r.none ? '-' : r.grade] })),
+            summaryTitle: 'จำนวนนักเรียนแต่ละระดับผลการเรียน',
+            summary: gradesOrder.map(x => [`เกรด ${x}`, `${R.dist[x] || 0} คน`]), signers: SIGNERS }]);
+        } catch (err) { toast(err.message, 5000); } finally { b.disabled = false; }
+      };
+    };
+    draw();
+  }
+
   /* นำเข้ารายชื่อจาก PDF: มีตัวหนังสือ → อ่านตรง ๆ · เป็นภาพสแกน → แปลงหน้าเป็นภาพแล้ว OCR */
   async function pdfRoster(file, onProgress) {
     const pdfjs = await loadLib(PDFJS_URL, () => window.pdfjsLib, 'ตัวอ่าน PDF');
@@ -1665,7 +1851,7 @@ ${e.subject ? e.name + ' ' : ''}(${fmt(maxOf(e))})`, w: 10, align: 'center' })),
   }
 
   // ------------------------------------------------------------------ ทะเบียนนักเรียน (แอดมินแก้ได้ · ครูดูได้)
-  let stuClass = null, importRows = null, importSrc = null;
+  let stuClass = null, importRows = null, importSrc = null, importRepl = false;
   async function viewStudents() {
     document.body.classList.add('wide');
     const admin = db.user().role === 'admin';
@@ -1696,7 +1882,17 @@ ${e.subject ? e.name + ' ' : ''}(${fmt(maxOf(e))})`, w: 10, align: 'center' })),
         <thead><tr><th>เลขที่</th><th>รหัส</th><th>ชื่อ-สกุล</th>${admin ? '<th></th>' : ''}</tr></thead>
         <tbody>${list.map(x => `<tr><td>${x.number ?? ''}</td><td>${esc(x.student_id)}</td><td><b>${esc(x.name)}</b></td>
           ${admin ? `<td><div class="row" style="gap:6px;justify-content:flex-end"><button class="btn secondary sm" data-ed="${esc(x.student_id)}">แก้</button><button class="btn secondary sm" data-del="${esc(x.student_id)}">ลบ</button></div></td>` : ''}</tr>`).join('')}</tbody>
-      </table></div>` : '<div class="card"><p class="muted">ยังไม่มีรายชื่อนักเรียน</p></div>'}`;
+      </table></div>` : '<div class="card"><p class="muted">ยังไม่มีรายชื่อนักเรียน</p></div>'}
+      ${admin ? `<div class="card"><b>สำรองข้อมูล</b>
+        <p class="muted small" style="margin:0">ทะเบียนนักเรียน + วิชา/ห้องที่ครูสอน (ผลสอบของครูแต่ละคนสำรองที่หน้า "จัดการข้อมูล")</p>
+        <div class="row wrap"><button class="btn secondary" id="bk" style="flex:1">${I.down} ดาวน์โหลดไฟล์สำรอง</button>
+          <label class="btn secondary" style="flex:1;cursor:pointer">กู้คืนจากไฟล์สำรอง<input type="file" id="rs" accept=".json,application/json" class="hidden"></label>
+          <button class="btn secondary" id="xlout" style="flex:1">${I.down} ทะเบียนเป็น Excel</button></div></div>
+      <div class="card"><b>ขึ้นภาคเรียน/ปีการศึกษาใหม่</b>
+        <p class="muted small" style="margin:0">ก่อนเปลี่ยนแปลง แอปจะดาวน์โหลดไฟล์สำรองให้อัตโนมัติ กู้คืนได้ถ้าผิดพลาด</p>
+        <div class="row wrap"><button class="btn secondary" id="promote" style="flex:1">เลื่อนชั้นทั้งโรงเรียน</button>
+          <button class="btn danger" id="wipe" style="flex:1">ลบทะเบียนทั้งหมด</button></div>
+        <p class="muted small" style="margin:0">เปลี่ยนรายชื่อทั้งห้อง: นำเข้าไฟล์ใหม่ แล้วติ๊ก "แทนที่ทั้งห้อง" ในหน้าตรวจรายชื่อ · ล้างวิชาที่ครูสอน: หน้าแอดมิน → วิชา/ห้องที่ครูสอน</p></div>` : ''}`;
     const cls = $('#cls'); if (cls) cls.onchange = () => { stuClass = cls.value; render(); };
     if (!admin) return;
     const prog = t => { $('#prog').textContent = t; };
@@ -1727,6 +1923,56 @@ ${e.subject ? e.name + ' ' : ''}(${fmt(maxOf(e))})`, w: 10, align: 'center' })),
         importRows = rows; importSrc = { kind: 'image', imgs }; render();
       } catch (err) { prog(''); toast(err.message, 5000); }
     };
+    $('#bk').onclick = () => schoolBackup();
+    $('#xlout').onclick = async () => {
+      const rows = [...ROSTER.values()].sort((a, b) => normRoom(a.class_name).localeCompare(normRoom(b.class_name), 'th', { numeric: true }) || bySeat(a.student_id, b.student_id));
+      await downloadXlsx(`ทะเบียนนักเรียน_${new Date().toISOString().slice(0, 10)}.xlsx`, [{ name: 'ทะเบียน', rows: [['เลขที่', 'เลขประจำตัว', 'ชื่อ-สกุล', 'ชั้น/ห้อง'], ...rows.map(x => [x.number ?? '', x.student_id, x.name, normRoom(x.class_name)])] }]);
+    };
+    $('#rs').onchange = async ev => {
+      const f = ev.target.files[0]; ev.target.value = ''; if (!f) return;
+      try {
+        const d = JSON.parse(await f.text());
+        if (d.kind !== 'omr-school-backup') throw new Error('ไม่ใช่ไฟล์สำรองทะเบียน (ไฟล์สำรองผลสอบให้กู้ที่หน้า "จัดการข้อมูล")');
+        if (!(await confirmBox('กู้คืนทะเบียนและวิชาที่สอน?', `นักเรียน ${d.students.length} คน · วิชา/ห้อง ${d.teaching.length} รายการ (สำรองเมื่อ ${new Date(d.created_at).toLocaleString('th-TH')}) — รวมเข้ากับข้อมูลปัจจุบัน รหัสเดียวกันจะถูกแทนด้วยข้อมูลในไฟล์`, 'กู้คืน'))) return;
+        await db.saveStudents(d.students);
+        const T = await db.listTeachers(), byEmail = new Map(T.map(t => [t.email, t.id]));
+        const tr = d.teaching.filter(r => byEmail.has(r.teacher_email)).map(r => ({ teacher_id: byEmail.get(r.teacher_email), subject_code: r.subject_code, subject: r.subject, class_name: r.class_name }));
+        if (tr.length && db.addTeaching) await db.addTeaching(tr);
+        const lost = d.teaching.length - tr.length;
+        toast(`กู้คืนแล้ว: นักเรียน ${d.students.length} คน · วิชา/ห้อง ${tr.length} รายการ${lost ? ` (ข้าม ${lost} รายการของครูที่ไม่มีบัญชีแล้ว)` : ''}`, 5000); render();
+      } catch (err) { toast(err.message, 5000); }
+    };
+    $('#promote').onclick = async () => {
+      const all = [...ROSTER.values()], g = x => { const m = normRoom(x.class_name).match(/^([มป])\.(\d+)\/(\d+)$/); return m ? { p: m[1], g: +m[2], r: +m[3] } : null; };
+      const grades = [...new Set(all.map(g).filter(Boolean).map(x => x.g))].sort((a, b) => a - b);
+      if (!grades.length) return toast('ไม่มีห้องแบบ ม.x/y ในทะเบียน');
+      const top = grades[grades.length - 1];
+      const v = await modal(`<h2>เลื่อนชั้นทั้งโรงเรียน</h2>
+        <p class="muted small">ทุกคนขึ้นชั้นถัดไปโดยใช้เลขห้องและเลขที่เดิม เช่น ม.1/3 → ม.2/3 · ชั้นที่เลือกเป็น "จบการศึกษา" จะถูกลบออกจากทะเบียน</p>
+        <label class="f">ชั้นที่จบการศึกษา<select id="top">${grades.map(x => `<option value="${x}" ${x === top ? 'selected' : ''}>ม.${x}</option>`).join('')}</select></label>
+        <p class="small" id="pv"></p>
+        <button class="btn" id="okp">เลื่อนชั้น</button><button class="btn secondary" data-v="">ยกเลิก</button>`,
+        (m, done) => {
+          const upd = () => { const t = +m.querySelector('#top').value, grad = all.filter(x => g(x) && g(x).g >= t).length, up = all.filter(x => g(x) && g(x).g < t).length;
+            m.querySelector('#pv').innerHTML = `เลื่อนชั้น <b>${up}</b> คน · จบการศึกษา (ลบ) <b>${grad}</b> คน · ห้องรูปแบบอื่นไม่เปลี่ยน ${all.length - up - grad} คน`; };
+          m.querySelector('#top').onchange = upd; upd(); m.querySelector('#okp').onclick = () => done(m.querySelector('#top').value);
+        });
+      if (!v) return;
+      const t = +v;
+      try {
+        await schoolBackup('ก่อนเลื่อนชั้น');
+        const grad = all.filter(x => g(x) && g(x).g >= t).map(x => x.student_id);
+        const up = all.filter(x => g(x) && g(x).g < t).map(x => { const k = g(x); return { ...x, class_name: `${k.p}.${k.g + 1}/${k.r}` }; });
+        if (grad.length) await db.deleteStudents(grad);
+        if (up.length) await db.saveStudents(up);
+        stuClass = null; toast(`เลื่อนชั้น ${up.length} คน · จบการศึกษา ${grad.length} คน`, 5000); render();
+      } catch (err) { toast(err.message, 5000); }
+    };
+    $('#wipe').onclick = async () => {
+      if (!(await confirmBox('ลบทะเบียนนักเรียนทั้งหมด?', `${ROSTER.size} คน — แอปจะดาวน์โหลดไฟล์สำรองให้ก่อน (ผลสอบเดิมไม่หาย แค่จะไม่แสดงชื่อ)`, 'ลบทั้งหมด', true))) return;
+      try { await schoolBackup('ก่อนลบทะเบียน'); await db.deleteStudents([...ROSTER.values()].map(x => x.student_id)); stuClass = null; toast('ลบทะเบียนแล้ว'); render(); }
+      catch (err) { toast(err.message, 5000); }
+    };
     const editOne = async x => {
       const v = await modal(`<h2>${x ? 'แก้ข้อมูลนักเรียน' : 'เพิ่มนักเรียน'}</h2>
         <label class="f">รหัสนักเรียน<input type="text" inputmode="numeric" id="m-id" value="${esc(x ? x.student_id : '')}" ${x ? 'disabled' : ''}></label>
@@ -1754,6 +2000,15 @@ ${e.subject ? e.name + ' ' : ''}(${fmt(maxOf(e))})`, w: 10, align: 'center' })),
     };
   }
 
+  /* ไฟล์สำรองของโรงเรียน: ทะเบียน + วิชา/ห้องที่ครูสอน (เก็บครูด้วยอีเมล เพื่อกู้ข้ามระบบได้) */
+  async function schoolBackup(note = '') {
+    const [students, teaching, teachers] = await Promise.all([db.listStudents(), db.listTeaching ? db.listTeaching().catch(() => []) : [], db.listTeachers()]);
+    const email = new Map(teachers.map(t => [t.id, t.email]));
+    const data = { kind: 'omr-school-backup', version: 1, created_at: new Date().toISOString(), note, school: schoolName(),
+      students: students.map(x => ({ student_id: x.student_id, name: x.name, class_name: x.class_name, number: x.number })),
+      teaching: teaching.map(r => ({ teacher_email: email.get(r.teacher_id) || '', subject_code: r.subject_code, subject: r.subject, class_name: r.class_name })) };
+    await deliverFile(new Blob([JSON.stringify(data)], { type: 'application/json' }), `สำรองทะเบียน_${new Date().toISOString().slice(0, 10)}${note ? '_' + safeName(note) : ''}.json`);
+  }
   /* ตรวจแก้ก่อนบันทึก */
   function viewImportPreview() {
     const rows = importRows;
@@ -1766,6 +2021,7 @@ ${e.subject ? e.name + ' ' : ''}(${fmt(maxOf(e))})`, w: 10, align: 'center' })),
         <div class="card"><div class="row wrap" style="align-items:flex-end">
           <label class="f grow">ห้องสำหรับแถวที่ไม่มีห้อง<input type="text" id="defcls" placeholder="เช่น ม.2/3" value="${esc(rows.find(r => r.class_name)?.class_name || '')}"></label>
           <button class="btn secondary sm" id="allcls" style="width:auto">ใช้ห้องนี้กับทุกแถว</button></div>
+          <label class="chk" style="margin-top:6px"><input type="checkbox" id="repl" ${importRepl ? 'checked' : ''}> แทนที่ทั้งห้อง — ลบนักเรียนเดิมในห้องเหล่านี้ที่ไม่อยู่ในรายชื่อใหม่</label>
           <p class="small" style="margin:6px 0 0">${rows.length} คน · ใหม่ ${fresh} · อัปเดต ${rows.length - fresh}${rows.some(r => r.warn) ? ` · <span class="warn-txt">ควรตรวจ ${rows.filter(r => r.warn).length} แถว (สีส้ม)</span>` : ''}</p></div>
         <div class="table-wrap"><table class="t edit">
           <thead><tr><th></th><th>เลขที่</th><th>รหัส</th><th>ชื่อ-สกุล</th><th>ห้อง</th></tr></thead>
@@ -1786,6 +2042,7 @@ ${e.subject ? e.name + ' ' : ''}(${fmt(maxOf(e))})`, w: 10, align: 'center' })),
         else r[k] = inp.value.trim();
         if (k === 'on') $('#save').textContent = `บันทึก ${rows.filter(x => !x.off).length} คนลงทะเบียน`;
       }));
+      $('#repl').onchange = () => { importRepl = $('#repl').checked; };
       $('#allcls').onclick = () => { const c = normRoom($('#defcls').value); rows.forEach(r => { r.class_name = c; }); draw(); };
       $('#cancel').onclick = () => { importRows = null; render(); };
       $('#save').onclick = async () => {
@@ -1799,8 +2056,15 @@ ${e.subject ? e.name + ' ' : ''}(${fmt(maxOf(e))})`, w: 10, align: 'center' })),
         if (!seen.size) return toast('ไม่ได้เลือกแถวไหนเลย');
         $('#save').disabled = true;
         try {
+          let removed = 0;
+          if (importRepl) {                        // แทนที่ทั้งห้อง: คนเดิมในห้องเดียวกันที่ไม่อยู่ในไฟล์ใหม่ → ลบ
+            const rooms = new Set([...seen.values()].map(x => x.class_name).filter(Boolean));
+            const gone = [...ROSTER.values()].filter(x => rooms.has(normRoom(x.class_name)) && !seen.has(x.student_id)).map(x => x.student_id);
+            if (gone.length && !(await confirmBox(`แทนที่ทั้งห้อง ${[...rooms].join(', ')}?`, `จะลบนักเรียนเดิม ${gone.length} คนที่ไม่อยู่ในรายชื่อใหม่ออกจากทะเบียน`, 'แทนที่', true))) { $('#save').disabled = false; return; }
+            if (gone.length) { await db.deleteStudents(gone); removed = gone.length; }
+          }
           const n = await db.saveStudents([...seen.values()]);
-          stuClass = [...seen.values()][0].class_name; importRows = null; toast(`บันทึก ${n} คนแล้ว`); render();
+          stuClass = [...seen.values()][0].class_name; importRows = null; importRepl = false; toast(`บันทึก ${n} คนแล้ว${removed ? ` · ลบคนเดิม ${removed} คน` : ''}`); render();
         } catch (err) { $('#save').disabled = false; toast(err.message, 5000); }
       };
     };
@@ -1916,8 +2180,14 @@ ${e.subject ? e.name + ' ' : ''}(${fmt(maxOf(e))})`, w: 10, align: 'center' })),
             <div class="room-grid">${rosterRooms.map(c => `<label class="chk"><input type="checkbox" value="${esc(c)}"> ${esc(c)}</label>`).join('')}</div>` : ''}
           <label class="f">ห้องอื่น ๆ<input type="text" id="trooms" placeholder="เช่น ม.2/1-5, ม.3/2" autocomplete="off"></label>
           <button class="btn" id="tadd">เพิ่มให้ครูคนนี้</button></div>` : '<div class="card"><p class="muted">ยังไม่มีบัญชีครู</p></div>'}
+        ${rows.length ? `<div class="card"><b>เริ่มภาคเรียนใหม่</b><p class="muted small" style="margin:0">ล้างวิชา/ห้องของครูทุกคน (${rows.length} รายการ) แล้วกำหนดใหม่ — แอปจะดาวน์โหลดไฟล์สำรองให้ก่อน</p>
+          <button class="btn danger" id="tclear">ล้างวิชาที่สอนทั้งหมด</button></div>` : ''}
       </div></div>`;
     $app.querySelectorAll('[data-t]').forEach(b => (b.onclick = () => { teachSel = b.dataset.t; render(); }));
+    const tc = $('#tclear'); if (tc) tc.onclick = async () => {
+      if (!(await confirmBox('ล้างวิชาที่สอนทั้งหมด?', `${rows.length} รายการของครูทุกคน (การสอบและคะแนนเดิมไม่หาย)`, 'ล้างทั้งหมด', true))) return;
+      try { await schoolBackup('ก่อนล้างวิชาที่สอน'); await db.deleteTeaching(rows.map(r => r.id)); toast('ล้างแล้ว'); render(); } catch (err) { toast(err.message, 5000); }
+    };
     if (!teachSel) return;
     $('#tcode').oninput = () => { const r = subjList.find(x => x.subject_code === $('#tcode').value.trim()); if (r && !$('#tsub').value) $('#tsub').value = r.subject; };
     $('#tadd').onclick = async () => {
@@ -2016,6 +2286,16 @@ ${e.subject ? e.name + ' ' : ''}(${fmt(maxOf(e))})`, w: 10, align: 'center' })),
   // ------------------------------------------------------------------ start
   (async () => {
     try { await db.init(); } catch (e) { console.error(e); }
+    window.addEventListener('online', () => syncNow());
+    window.addEventListener('offline', updateNetBar);
+    setTimeout(() => syncNow(), 1500);
+    // ให้เปิดแอปและสแกนได้แม้ไม่มีเน็ต (เฉพาะเว็บจริง https)
+    if ('serviceWorker' in navigator && location.protocol === 'https:') {
+      navigator.serviceWorker.register('sw.js').then(() => {
+        const warm = () => fetch(OPENCV_URL, { mode: 'no-cors' }).catch(() => {});      // เก็บตัวตรวจไว้ในเครื่องล่วงหน้า
+        (window.requestIdleCallback || setTimeout)(warm, 4000);
+      }).catch(e => console.warn('sw', e));
+    }
     // กลับจากหน้า Google: ล้าง ?code= / ?error= ออกจากแถบที่อยู่
     const qs = new URLSearchParams(location.search);
     if (qs.has('code') || qs.has('error')) {

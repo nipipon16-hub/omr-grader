@@ -11,7 +11,7 @@ a1 = [int(x) for x in rng.integers(0, 4, 40)]
 a2 = [int(x) for x in rng.integers(0, 4, 40)]; a2[5] = [0, 2]   # ข้อ 6 ฝน 2 ช่อง
 p1 = simulate_photo(fill_sheet(sheet, L, a1, "40213", None, rng, room=(2, 3)), rng)[..., 0]
 p2 = simulate_photo(fill_sheet(sheet, L, a2, "51234", None, rng, room=(2, 12)), rng)
-cv2.imwrite("/tmp/photo2.jpg", p2)
+cv2.imwrite("/tmp/photo2.jpg", p2); cv2.imwrite("/tmp/photo1.jpg", p1)
 # กล้องปลอม: ย่อให้กว้าง 1080 (ด้านคู่)
 h, w = p1.shape; s = 1080 / w; W, H = 1080, int(h * s) // 2 * 2
 y = cv2.resize(p1, (W, H), interpolation=cv2.INTER_AREA)

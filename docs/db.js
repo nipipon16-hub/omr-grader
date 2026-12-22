@@ -37,7 +37,25 @@
     const sb = window.supabase.createClient(url, key, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'pkce' } });
     const appUrl = () => location.origin + location.pathname;
     let profile = null, school = { name: '', logo: null };
-    const must = ({ data, error }) => { if (error) throw new Error(thaiError(error.message)); return data; };
+    // ---- ออฟไลน์: เน็ตหลุด → ใช้ข้อมูลที่จำไว้ในเครื่อง · บันทึกผลตรวจเข้าคิว แล้วส่งเองเมื่อกลับมาออนไลน์
+    class NetError extends Error {}
+    const isNet = m => /Failed to fetch|NetworkError|Load failed|fetch failed|Network request failed|ERR_INTERNET/i.test(m || '') || navigator.onLine === false;
+    const must = ({ data, error }) => {
+      if (error) { if (isNet(error.message)) throw new NetError('ไม่มีอินเทอร์เน็ต'); throw new Error(thaiError(error.message)); }
+      return data;
+    };
+    const LS = window.localStorage;
+    const ck = (k, uid) => `omr_cache_${uid || (profile && profile.id) || 'x'}_${k}`;
+    const cacheSet = (k, v, uid) => { try { LS.setItem(ck(k, uid), JSON.stringify(v)); } catch (e) { /* เต็ม */ } };
+    const cacheGet = (k, uid) => { try { return JSON.parse(LS.getItem(ck(k, uid))); } catch (e) { return null; } };
+    async function cached(k, fn) {
+      try { const v = await fn(); cacheSet(k, v); return v; }
+      catch (e) { const c = (e instanceof NetError || isNet(e.message)) ? cacheGet(k) : null; if (c) return c; throw e; }
+    }
+    const qKey = () => `omr_queue_${profile && profile.id}`;
+    const queue = () => { try { return JSON.parse(LS.getItem(qKey())) || []; } catch (e) { return []; } };
+    const saveQueue = q => LS.setItem(qKey(), JSON.stringify(q));
+    const qRow = it => ({ ...it.row, id: 'q' + it.qid, _queued: true });
 
     async function loadUser() {
       const { data } = await sb.auth.getSession();
@@ -45,10 +63,15 @@
       if (!u) { profile = null; return null; }
       const [p, s] = await Promise.all([sb.from('profiles').select('*').eq('id', u.id).maybeSingle(),
         sb.from('school_settings').select('name, logo').eq('id', 1).maybeSingle()]);
+      if (p.error && isNet(p.error.message)) {            // ออฟไลน์: ใช้ข้อมูลบัญชีที่จำไว้
+        const c = cacheGet('me', u.id);
+        if (c) { profile = c.profile; school = c.school; return profile; }
+      }
       const d = p.data || {};
       profile = { id: u.id, email: u.email, name: d.name || u.email, school: d.school || '', logo: d.logo || null,
         role: d.role || 'teacher', active: d.active !== false };
       school = (s && s.data) || { name: '', logo: null };
+      if (!p.error) cacheSet('me', { profile, school }, u.id);
       return profile;
     }
     async function allSubs(examIds) {
@@ -80,11 +103,16 @@
       async deleteAccount() { must(await sb.rpc('delete_my_account')); await sb.auth.signOut(); profile = null; },
 
       async listExams() {
-        const exams = must(await sb.from('exams').select('*').is('deleted_at', null).order('created_at', { ascending: false }));
-        const subs = must(await sb.from('submissions').select('exam_id, needs_review, score'));
-        return exams.map(e => withCounts(e, subs.filter(s => s.exam_id === e.id)));
+        return cached('exams', async () => {
+          const exams = must(await sb.from('exams').select('*').is('deleted_at', null).order('created_at', { ascending: false }));
+          const subs = must(await sb.from('submissions').select('exam_id, needs_review, score'));
+          return exams.map(e => withCounts(e, subs.filter(s => s.exam_id === e.id)));
+        });
       },
-      async getExam(id) { return must(await sb.from('exams').select('*').eq('id', id).single()); },
+      async getExam(id) {
+        try { return must(await sb.from('exams').select('*').eq('id', id).single()); }
+        catch (e) { const c = e instanceof NetError && (cacheGet('exams') || []).find(x => x.id === +id); if (c) return c; throw e; }
+      },
       async createExam(o) { return must(await sb.from('exams').insert(o).select().single()); },
       async updateExam(id, patch) { return must(await sb.from('exams').update(patch).eq('id', id).select().single()); },
       // ถังขยะ
@@ -103,15 +131,51 @@
         return rows.length;
       },
 
-      async listSubs(examId) { return must(await sb.from('submissions').select('*').eq('exam_id', examId).order('student_id')); },
-      listSubsFor: allSubs,
-      async getSub(id) { return must(await sb.from('submissions').select('*').eq('id', id).single()); },
-      async findSub(examId, sid) {
-        return must(await sb.from('submissions').select('*').eq('exam_id', examId).eq('student_id', sid).maybeSingle());
+      async listSubs(examId) {
+        const rows = await cached('subs_' + examId, async () => must(await sb.from('submissions').select('*').eq('exam_id', examId).order('student_id')));
+        const q = queue().filter(it => it.row.exam_id === +examId).map(qRow);
+        return [...rows.filter(r => !q.some(x => x.student_id === r.student_id)), ...q];
       },
-      async insertSub(o) { return must(await sb.from('submissions').insert(o).select().single()); },
+      listSubsFor: allSubs,
+      async getSub(id) {
+        if (String(id).startsWith('q')) { const it = queue().find(x => 'q' + x.qid === String(id)); if (it) return qRow(it); }
+        return must(await sb.from('submissions').select('*').eq('id', id).single());
+      },
+      async findSub(examId, sid) {
+        const it = queue().find(x => x.row.exam_id === +examId && x.row.student_id === sid);
+        if (it) return qRow(it);
+        try { return must(await sb.from('submissions').select('*').eq('exam_id', examId).eq('student_id', sid).maybeSingle()); }
+        catch (e) { if (e instanceof NetError) return null; throw e; }   // ออฟไลน์: เช็กซ้ำตอนส่ง
+      },
+      async insertSub(o) {
+        try { return must(await sb.from('submissions').insert(o).select().single()); }
+        catch (e) {
+          if (!(e instanceof NetError)) throw e;
+          const q = queue(), it = { qid: Date.now().toString(36) + Math.random().toString(36).slice(2, 5), row: { ...o, created_at: nowISO(), updated_at: nowISO() } };
+          q.push(it); saveQueue(q); return qRow(it);
+        }
+      },
       async updateSub(id, patch) {
+        if (String(id).startsWith('q')) {              // แก้ผลที่ยังรอส่ง
+          const q = queue(), it = q.find(x => 'q' + x.qid === String(id));
+          if (it) { Object.assign(it.row, patch, { updated_at: nowISO() }); saveQueue(q); return qRow(it); }
+        }
         return must(await sb.from('submissions').update({ ...patch, updated_at: nowISO() }).eq('id', id).select().single());
+      },
+      pending() { return profile ? queue().length : 0; },
+      /* ส่งผลที่ค้างในเครื่อง: ถ้ารหัสนี้มีในระบบแล้ว ใช้ผลที่สแกนทีหลัง (ในเครื่อง) แทน */
+      async syncQueue() {
+        let sent = 0;
+        for (const it of queue()) {
+          try {
+            const ex = must(await sb.from('submissions').select('id').eq('exam_id', it.row.exam_id).eq('student_id', it.row.student_id).maybeSingle());
+            const fields = pick(it.row, SUB_FIELDS);
+            if (ex) must(await sb.from('submissions').update(fields).eq('id', ex.id));
+            else must(await sb.from('submissions').insert({ ...fields, exam_id: it.row.exam_id }));
+            saveQueue(queue().filter(x => x.qid !== it.qid)); sent++;
+          } catch (e) { if (e instanceof NetError) break; throw e; }
+        }
+        return { sent, left: queue().length };
       },
       async deleteSub(id) { must(await sb.from('submissions').delete().eq('id', id)); },
 
@@ -145,7 +209,8 @@
       async saveSchool(p) { must(await sb.from('school_settings').update({ ...p, updated_at: nowISO() }).eq('id', 1)); Object.assign(school, p); },
 
       // ทะเบียนนักเรียน
-      async listStudents() {
+      async listStudents() { return cached('students', () => this.listStudentsLive()); },
+      async listStudentsLive() {
         const out = [];
         for (let from = 0; ; from += 1000) {
           const rows = must(await sb.from('students').select('student_id, name, class_name, number').order('student_id').range(from, from + 999));
@@ -161,9 +226,15 @@
       async deleteStudents(ids) { for (let i = 0; i < ids.length; i += 200) must(await sb.from('students').delete().in('student_id', ids.slice(i, i + 200))); },
 
       // วิชา/ห้องที่ครูสอน (แอดมินเห็นทั้งหมด · ครูเห็นของตัวเอง)
-      async listTeaching() { return must(await sb.from('teaching').select('id, teacher_id, subject_code, subject, class_name').order('subject').order('class_name')); },
+      async listTeaching() { return cached('teaching', async () => must(await sb.from('teaching').select('id, teacher_id, subject_code, subject, class_name').order('subject').order('class_name'))); },
       async addTeaching(rows) { must(await sb.from('teaching').upsert(rows.map(r => pick(r, TEACH_FIELDS)), { onConflict: 'teacher_id,subject_code,subject,class_name', ignoreDuplicates: true })); },
-      async deleteTeaching(ids) { must(await sb.from('teaching').delete().in('id', ids)); },
+      // การตัดเกรดของครูคนนี้
+      async getGradeSettings(k) {
+        const r = must(await sb.from('grade_settings').select('config').eq('teacher_id', profile.id).eq('subject', k.subject).eq('class_name', k.class_name).eq('term', k.term).maybeSingle());
+        return r ? r.config : null;
+      },
+      async saveGradeSettings(k, config) { must(await sb.from('grade_settings').upsert({ teacher_id: profile.id, subject: k.subject, class_name: k.class_name, term: k.term, config, updated_at: nowISO() })); },
+      async deleteTeaching(ids) { for (let i = 0; i < ids.length; i += 200) must(await sb.from('teaching').delete().in('id', ids.slice(i, i + 200))); },
     };
   }
 
@@ -310,6 +381,8 @@
       },
       async saveSchool(p) { needAdmin(); set('omr_demo_school', { ...school(), ...p }); },
       async listStudents() { await tick(); return Object.values(get('omr_demo_students', {})); },
+      pending() { return 0; },
+      async syncQueue() { return { sent: 0, left: 0 }; },
       async saveStudents(rows) {
         needAdmin(); const all = get('omr_demo_students', {});
         rows.forEach(r => { if (!/^\d{1,20}$/.test(r.student_id)) throw new Error('รหัสนักเรียนต้องเป็นตัวเลข'); all[r.student_id] = pick(r, STU_FIELDS); });
@@ -323,6 +396,8 @@
           if (!all.some(x => TEACH_FIELDS.map(f => x[f]).join('|') === k)) all.push({ id: ++id, ...pick(r, TEACH_FIELDS) }); });
         set('omr_demo_teaching', all);
       },
+      async getGradeSettings(k) { await tick(); return get('omr_demo_grades', {})[[profile.id, k.subject, k.class_name, k.term].join('|')] || null; },
+      async saveGradeSettings(k, config) { const all = get('omr_demo_grades', {}); all[[profile.id, k.subject, k.class_name, k.term].join('|')] = config; set('omr_demo_grades', all); },
       async deleteTeaching(ids) { needAdmin(); set('omr_demo_teaching', get('omr_demo_teaching', []).filter(r => !ids.includes(r.id))); },
     };
   }

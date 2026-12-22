@@ -1,5 +1,5 @@
 """ผูกครูกับวิชา/ห้อง: แอดมินกำหนด → ครูเลือกได้เฉพาะวิชา/ห้องตัวเอง → พิมพ์รายคนได้เฉพาะห้องที่สอน"""
-import re, subprocess, sys, time
+import json, re, subprocess, sys, time
 from openpyxl import Workbook
 from playwright.sync_api import sync_playwright, expect
 DOCS = "/home/claude/omr-grader/docs"; OPENCV = "/home/claude/jsomr/node_modules/@techstark/opencv-js/dist/opencv.js"
@@ -61,6 +61,35 @@ try:
         pg.goto(e1); pg.get_by_role("button", name=re.compile("แก้ไข")).first.click()
         pg.fill("#m-class", "ม.3/1"); pg.locator("#m-ok").click()
         expect(pg.get_by_text(re.compile("วิชานี้คุณสอนเฉพาะห้อง"))).to_be_visible()
+        # ---- สำรอง / ขึ้นภาคเรียนใหม่ (แอดมิน)
+        become(pg, "admin@t.th"); pg.goto(URL + "#/students"); expect(pg.locator("#bk")).to_be_visible()
+        with pg.expect_download() as d: pg.locator("#bk").click()
+        d.value.save_as("/tmp/school_backup.json"); bk = json.load(open("/tmp/school_backup.json"))
+        assert bk["kind"] == "omr-school-backup" and len(bk["students"]) == 4 and len(bk["teaching"]) == 3, (len(bk["students"]), len(bk["teaching"]))
+        assert all(t["teacher_email"] == "t2@t.th" for t in bk["teaching"])
+        # เลื่อนชั้น: ม.3 จบ → ลบ 1 คน, ม.2/3 → ม.3/3, ม.2/4 → ม.3/4 (ดาวน์โหลดสำรองให้อัตโนมัติก่อน)
+        pg.locator("#promote").click(); expect(pg.locator("#pv")).to_contain_text("เลื่อนชั้น 3 คน · จบการศึกษา (ลบ) 1 คน")
+        with pg.expect_download() as d: pg.locator("#okp").click()
+        assert "ก่อนเลื่อนชั้น" in d.value.suggested_filename, d.value.suggested_filename
+        expect(pg.locator("#cls option")).to_have_count(2)
+        assert sorted(pg.locator("#cls option").all_inner_texts()) == ["ม.3/3 (2)", "ม.3/4 (1)"], pg.locator("#cls option").all_inner_texts()
+        shot("promoted")
+        # กู้คืนจากไฟล์สำรอง → กลับมาเหมือนเดิม
+        pg.set_input_files("#rs", "/tmp/school_backup.json"); pg.locator(".modal [data-v=ok]").click()
+        expect(pg.locator("#cls option")).to_have_count(3)
+        assert sorted(pg.locator("#cls option").all_inner_texts()) == ["ม.2/3 (2)", "ม.2/4 (1)", "ม.3/1 (1)"]
+        # แทนที่ทั้งห้อง ม.2/3: ไฟล์ใหม่มีคนเดียว (20001) + คนใหม่ (20009) → 20002 ถูกลบ
+        wb2 = Workbook(); w2 = wb2.active; w2.append(["เลขที่", "เลขประจำตัว", "ชื่อ-สกุล", "ชั้น/ห้อง"])
+        w2.append([1, "20001", "นายเอ หนึ่ง", "ม.2/3"]); w2.append([2, "20009", "นายใหม่ เก้า", "ม.2/3"]); wb2.save("/tmp/roster_replace.xlsx")
+        pg.set_input_files("#xl", "/tmp/roster_replace.xlsx"); expect(pg.get_by_text("ตรวจรายชื่อก่อนบันทึก")).to_be_visible()
+        pg.locator("#repl").check(); pg.get_by_role("button", name=re.compile("บันทึก 2 คน")).click()
+        pg.locator(".modal [data-v=ok]").click(); expect(pg.locator("#toast")).to_contain_text("ลบคนเดิม 1 คน")
+        pg.locator("#cls").select_option("ม.2/3"); expect(pg.locator("table.t tbody tr")).to_have_count(2)
+        expect(pg.get_by_text("นายบี สอง")).to_have_count(0); expect(pg.get_by_text("นายใหม่ เก้า")).to_be_visible()
+        # ล้างวิชาที่สอนทั้งหมด
+        pg.goto(URL + "#/teaching"); pg.locator("#tclear").click()
+        with pg.expect_download() as d: pg.locator(".modal [data-v=ok]").click()
+        expect(pg.locator(".chip")).to_have_count(0); expect(pg.locator("#tclear")).to_have_count(0)
         assert not errs, errs
         print("E2E TEACHING PASSED;", len(shots), "screenshots")
         b.close()
