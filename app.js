@@ -497,7 +497,7 @@
       ${review ? `<div class="review-banner"><div class="q">?</div><div class="col" style="gap:0"><b>มี ${review} แผ่นรอครูตรวจ</b><span class="small">แตะชื่อที่มีป้ายสีส้มด้านล่าง</span></div></div>` : ''}
       <div class="stats">
         <button class="stat" data-go="/exam/${e.id}/key" style="text-align:left"><span class="muted small">เฉลย</span><b style="font-size:17px;color:${hasKey(e) ? 'var(--ok)' : 'var(--warn)'}">${hasKey(e) ? 'ใส่แล้ว' : 'ยังไม่ใส่'}</b></button>
-        <button class="stat" data-go="/exam/${e.id}/sheet" style="text-align:left"><span class="muted small">กระดาษคำตอบ</span><b style="font-size:17px">พิมพ์</b></button>
+        <button class="stat" data-go="/exam/${e.id}/sheet" style="text-align:left"><span class="muted small">กระดาษ</span><b style="font-size:17px">พิมพ์</b></button>
         <button class="stat" data-go="/exam/${e.id}/summary" style="text-align:left" ${subs.length ? '' : 'disabled'}><span class="muted small">ผลสรุป</span><b style="font-size:17px">ดู/ส่งออก</b></button>
       </div>
       <p class="muted small">รหัสการสอบบนกระดาษ: <b>${sheetCode(e)}</b> — แอปใช้รหัสนี้แยกว่ากระดาษเป็นของการสอบไหน</p>
@@ -1184,7 +1184,7 @@
       </div>
       <div class="grow"></div>
       <button class="btn" data-go="/exam/${e.id}/scan">สแกนคนถัดไป</button>
-      <div class="row"><button class="btn secondary" id="sid">แก้รหัสนักเรียน</button><button class="btn secondary" id="room">แก้ห้อง</button><button class="btn danger" id="del">ลบ</button></div>`;
+      <div class="row"><button class="btn secondary" id="sid">แก้รหัส</button><button class="btn secondary" id="room">แก้ห้อง</button><button class="btn danger" id="del">ลบ</button></div>`;
     $('#room').onclick = async () => {
       const v = await modal(`<h2>แก้ห้อง</h2><p class="muted small">เช่น ม.2/3 · เว้นว่าง = ใช้ห้องของการสอบ${e.class_name ? ' (' + esc(e.class_name) + ')' : ''}</p>
         <input type="text" id="v" value="${esc(s.room || '')}" placeholder="ม.2/3">
@@ -2167,7 +2167,7 @@ ${e.subject ? e.name + ' ' : ''}(${fmt(maxOf(e))})`, w: 10, align: 'center' })),
               ${school.logo ? `<img src="${school.logo}" alt="ตราโรงเรียนกลาง" style="max-width:100%;max-height:100%">` : '<span class="muted small">ยังไม่มี</span>'}</div>
             <div class="col grow">
               <label class="btn secondary" style="cursor:pointer;min-height:48px">${school.logo ? 'เปลี่ยนตรา' : 'เลือกรูปตรา'}<input type="file" id="s-logo" accept="image/*" class="hidden"></label>
-              ${school.logo ? '<button class="link" id="s-logo-del" style="color:var(--bad);padding:0">ลบตรากลาง</button>' : ''}
+              ${school.logo ? '<button class="btn danger sm" id="s-logo-del" style="width:auto">ลบตรากลาง</button>' : ''}
             </div>
           </div>
           <label class="f">ชื่อโรงเรียน<input type="text" id="s-name" value="${esc(school.name || '')}" placeholder="เช่น โรงเรียนวารินชำราบ"></label>
