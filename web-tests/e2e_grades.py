@@ -64,8 +64,7 @@ try:
         assert rows[0] == ["เลขที่", "เลขประจำตัว", "ชื่อ-สกุล", "เก็บคะแนน 1 (20)", "กลางภาค (20)", "ปลายภาค (20)", "รวม (60)", "ร้อยละ", "เกรด"], rows[0]
         assert rows[1][1:] == ["20001", "นายเอ หนึ่ง", 18, 15, 10, 43, 71.67, "2.5"], rows[1]
         assert rows[4][-1] == "ร" and w.sheetnames == ["เกรด", "เกณฑ์"]
-        with pg.expect_download(timeout=60000) as d: pg.locator("#g-pdf").click()
-        d.value.save_as("/tmp/grades.pdf")
+        expect(pg.locator("#g-pdf")).to_have_count(0); expect(pg.get_by_text("แบบสรุปผลการเรียน")).to_have_count(0)
         assert not errs, errs
         print("E2E GRADES PASSED")
         b.close()

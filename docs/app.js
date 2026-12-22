@@ -1779,7 +1779,7 @@ ${e.subject ? e.name + ' ' : ''}(${fmt(maxOf(e))})`, w: 10, align: 'center' })),
             ${r.sc.map(x => `<td>${x ? fmt(x.score) : '-'}</td>`).join('')}<td>${r.none ? '-' : fmt(r.total)}</td><td><b>${r.none ? '-' : r2(r.pct)}</b></td>
             <td><b>${r.none ? '-' : esc(r.grade)}</b>${r.missing && !r.none ? `<br><span class="small warn-txt">ขาด ${r.missing}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>
         <p class="small">${gradesOrder.filter(x => R.dist[x]).map(x => `เกรด ${esc(x)}: <b>${R.dist[x]}</b>`).join(' · ') || 'ยังไม่มีคะแนน'}</p>
-        <div class="row wrap"><button class="btn green" id="g-xlsx" style="flex:1">${I.down} Excel</button><button class="btn" id="g-pdf" style="flex:1">${I.down} PDF แบบสรุปผลการเรียน</button></div></div>`;
+        <button class="btn green" id="g-xlsx">${I.down} ส่งออกเกรดเป็น Excel</button></div>`;
       const s = box.querySelector('#g-subj'); if (s) s.onchange = () => { box.dataset.subject = s.value; renderGrading(box, g); };
       box.querySelector('#g-set').ontoggle = ev => { box.dataset.open = ev.target.open ? '1' : ''; };
       box.querySelectorAll('[data-cut]').forEach(el => (el.onchange = () => { cfg.cuts[+el.dataset.cut][0] = Math.max(0, Math.min(100, +el.value || 0)); redraw(); }));
@@ -1794,21 +1794,6 @@ ${e.subject ? e.name + ' ' : ''}(${fmt(maxOf(e))})`, w: 10, align: 'center' })),
             r.none ? '' : r.total, r.none ? '' : Math.round(r.pct * 100) / 100, r.none ? '' : r.grade])] },
           { name: 'เกณฑ์', rows: [['ร้อยละตั้งแต่', 'เกรด'], ...cfg.cuts, [], ['ปัดเศษก่อนตัดเกรด', cfg.round ? 'ใช่' : 'ไม่'], ['ขาดสอบ', cfg.missing === 'r' ? 'ให้ ร' : 'นับเป็น 0']] },
         ]);
-      };
-      box.querySelector('#g-pdf').onclick = async () => {
-        const b = box.querySelector('#g-pdf'); b.disabled = true;
-        try {
-          await makePdfReport(`สรุปผลการเรียน_${safeName(title)}.pdf`, [{
-            title: 'แบบสรุปผลการเรียน', term: g.t, short: `ชั้น ${g.c || '-'} · ${subject}`, landscape: R.exams.length > 4,
-            info: [['รายวิชา', subject], ['ชั้น', g.c || 'ไม่ระบุ'], ['คะแนนเต็มรวม', `${fmt(R.full)} คะแนน (${R.exams.length} การสอบ)`], ['ครูผู้สอน', teacherName()]],
-            columns: [{ h: 'เลขที่', w: 7, align: 'center' }, { h: 'เลขประจำตัว', w: 12, align: 'center' }, { h: 'ชื่อ - นามสกุล', w: R.exams.length > 4 ? 26 : 32 },
-              ...R.exams.map(e => ({ h: `${e.name}\n(${fmt(R.maxOf(e))})`, w: 10, align: 'center' })), { h: `รวม\n(${fmt(R.full)})`, w: 9, align: 'center' },
-              { h: 'ร้อยละ', w: 9, align: 'center', bold: true }, { h: 'เกรด', w: 8, align: 'center', bold: true }],
-            rows: R.rows.map(r => ({ muted: r.none, cells: [numOf(r.sid) ?? '', r.sid, nameOf(r.sid), ...r.sc.map(x => (x ? fmt(x.score) : '-')),
-              r.none ? '-' : fmt(r.total), r.none ? '-' : r2(r.pct), r.none ? '-' : r.grade] })),
-            summaryTitle: 'จำนวนนักเรียนแต่ละระดับผลการเรียน',
-            summary: gradesOrder.map(x => [`เกรด ${x}`, `${R.dist[x] || 0} คน`]), signers: SIGNERS }]);
-        } catch (err) { toast(err.message, 5000); } finally { b.disabled = false; }
       };
     };
     draw();
