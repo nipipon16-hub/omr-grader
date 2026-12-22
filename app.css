@@ -198,3 +198,11 @@ table.gradebook td.nm { white-space: nowrap; text-align: left; }
 #netbar button { margin-left: auto; border: 0; background: #22C55E; color: #fff; border-radius: 8px; padding: 6px 12px; font: inherit; cursor: pointer; }
 body.camera #netbar { bottom: auto; top: calc(78px + env(safe-area-inset-top)); left: 50%; right: auto; transform: translateX(-50%); width: min(520px, calc(100% - 24px)); }
 
+
+/* ปุ่มเรียงกันในแถว: ถ้าจอแคบให้ขึ้นบรรทัดใหม่ แทนการบีบจนข้อความหักหลายบรรทัด */
+.row.wrap > .btn { flex: 1 1 210px !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row.wrap > .btn.sm { flex: 0 0 auto; }
+.item.tile .t b { white-space: normal; }
+.item.tile .t span { font-size: 13px; line-height: 1.4; }
+.card > .list { gap: 8px; }
+.card .item.tile { background: #F7F8FA; }
