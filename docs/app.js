@@ -1772,13 +1772,17 @@ ${e.subject ? e.name + ' ' : ''}(${fmt(maxOf(e))})`, w: 10, align: 'center' })),
         <div class="stat"><span class="muted small">ห้อง</span><b>${classes.filter(Boolean).length}</b></div>
       </div>
       ${admin ? `<div class="card"><b>เพิ่มรายชื่อ</b>
-        <p class="muted small">รหัสที่มีอยู่แล้วจะถูกอัปเดต (ชื่อ ห้อง เลขที่) ไม่ซ้ำซ้อน</p>
-        <div class="row wrap">
-          <label class="btn green" style="flex:1;cursor:pointer">${I.down} นำเข้าไฟล์ Excel / CSV / PDF<input type="file" id="xl" accept=".xlsx,.xls,.csv,.ods,.pdf,application/pdf" class="hidden"></label>
-          <label class="btn" style="flex:1;cursor:pointer">${I.photo} ถ่าย/เลือกรูปใบรายชื่อ<input type="file" id="img" accept="image/*" multiple class="hidden"></label>
-          <button class="btn secondary" id="add" style="flex:1">เพิ่มทีละคน</button>
+        <p class="muted small" style="margin:0">รหัสที่มีอยู่แล้วจะถูกอัปเดต (ชื่อ ห้อง เลขที่) ไม่ซ้ำซ้อน</p>
+        <div class="list">
+          <label class="item tile" style="cursor:pointer"><div class="badge b-ok">${I.down}</div>
+            <div class="t"><b>นำเข้าไฟล์</b><span>Excel · CSV · PDF</span></div>${I.chev}
+            <input type="file" id="xl" accept=".xlsx,.xls,.csv,.ods,.pdf,application/pdf" class="hidden"></label>
+          <label class="item tile" style="cursor:pointer"><div class="badge b-blue">${I.photo}</div>
+            <div class="t"><b>ถ่าย / เลือกรูปใบรายชื่อ</b><span>แอปอ่านให้ แล้วตรวจแก้ก่อนบันทึก</span></div>${I.chev}
+            <input type="file" id="img" accept="image/*" multiple class="hidden"></label>
+          <button class="item tile" id="add"><div class="badge b-warn">${I.plus}</div>
+            <div class="t"><b>เพิ่มทีละคน</b><span>กรอกรหัส ชื่อ ห้อง เลขที่</span></div>${I.chev}</button>
         </div>
-        <p class="muted small" style="margin:0">ไฟล์ Excel/PDF ควรมีหัวคอลัมน์ เช่น <b>เลขที่ · เลขประจำตัว · ชื่อ-นามสกุล · ชั้น/ห้อง</b> (หรือชื่อห้องอยู่บรรทัดหัวกระดาษ/ชื่อชีต) · รูปถ่ายแอปจะอ่านให้แล้วให้ตรวจแก้ก่อนบันทึก</p>
         <p id="prog" class="small" style="margin:0"></p></div>` : ''}
       ${classes.length ? `<div class="row wrap" style="align-items:flex-end">
         <label class="f grow">ห้อง<select id="cls">${classes.map(c => `<option value="${esc(c)}" ${c === stuClass ? 'selected' : ''}>${esc(c || 'ไม่ระบุห้อง')} (${all.filter(x => normRoom(x.class_name) === c).length})</option>`).join('')}</select></label>
