@@ -1782,7 +1782,7 @@ ${e.subject ? e.name + ' ' : ''}(${fmt(maxOf(e))})`, w: 10, align: 'center' })),
         <p id="prog" class="small" style="margin:0"></p></div>` : ''}
       ${classes.length ? `<div class="row wrap" style="align-items:flex-end">
         <label class="f grow">ห้อง<select id="cls">${classes.map(c => `<option value="${esc(c)}" ${c === stuClass ? 'selected' : ''}>${esc(c || 'ไม่ระบุห้อง')} (${all.filter(x => normRoom(x.class_name) === c).length})</option>`).join('')}</select></label>
-        ${admin ? '<button class="btn danger sm" id="delcls" style="width:auto">ลบทั้งห้องนี้</button>' : ''}</div>
+        ${admin ? '<button class="btn secondary sm" id="renum" style="width:auto">เรียงเลขที่ใหม่</button><button class="btn danger sm" id="delcls" style="width:auto">ลบทั้งห้องนี้</button>' : ''}</div>
       <div class="table-wrap"><table class="t">
         <thead><tr><th>เลขที่</th><th>รหัส</th><th>ชื่อ-สกุล</th>${admin ? '<th></th>' : ''}</tr></thead>
         <tbody>${list.map(x => `<tr><td>${x.number ?? ''}</td><td>${esc(x.student_id)}</td><td><b>${esc(x.name)}</b></td>
@@ -1795,7 +1795,7 @@ ${e.subject ? e.name + ' ' : ''}(${fmt(maxOf(e))})`, w: 10, align: 'center' })),
           <button class="btn secondary" id="xlout" style="flex:1">${I.down} ทะเบียนเป็น Excel</button></div></div>
       <div class="card"><b>ขึ้นภาคเรียน/ปีการศึกษาใหม่</b>
         <p class="muted small" style="margin:0">ก่อนเปลี่ยนแปลง แอปจะดาวน์โหลดไฟล์สำรองให้อัตโนมัติ กู้คืนได้ถ้าผิดพลาด</p>
-        <div class="row wrap"><button class="btn secondary" id="promote" style="flex:1">เลื่อนชั้นทั้งโรงเรียน</button>
+        <div class="row wrap"><button class="btn secondary" id="promote" style="flex:1">เลื่อนชั้น (เลือกได้ทีละชั้น)</button>
           <button class="btn danger" id="wipe" style="flex:1">ลบทะเบียนทั้งหมด</button></div>
         <p class="muted small" style="margin:0">เปลี่ยนรายชื่อทั้งห้อง: นำเข้าไฟล์ใหม่ แล้วติ๊ก "แทนที่ทั้งห้อง" ในหน้าตรวจรายชื่อ · ล้างวิชาที่ครูสอน: หน้าแอดมิน → วิชา/ห้องที่ครูสอน</p></div>` : ''}`;
     const cls = $('#cls'); if (cls) cls.onchange = () => { stuClass = cls.value; render(); };
@@ -1849,28 +1849,46 @@ ${e.subject ? e.name + ' ' : ''}(${fmt(maxOf(e))})`, w: 10, align: 'center' })),
     };
     $('#promote').onclick = async () => {
       const all = [...ROSTER.values()], g = x => { const m = normRoom(x.class_name).match(/^([มป])\.(\d+)\/(\d+)$/); return m ? { p: m[1], g: +m[2], r: +m[3] } : null; };
-      const grades = [...new Set(all.map(g).filter(Boolean).map(x => x.g))].sort((a, b) => a - b);
+      const grades = [...new Set(all.map(g).filter(Boolean).map(x => x.p + x.g))].sort((a, b) => a.localeCompare(b, 'th', { numeric: true }));
       if (!grades.length) return toast('ไม่มีห้องแบบ ม.x/y ในทะเบียน');
-      const top = grades[grades.length - 1];
-      const v = await modal(`<h2>เลื่อนชั้นทั้งโรงเรียน</h2>
-        <p class="muted small">ทุกคนขึ้นชั้นถัดไปโดยใช้เลขห้องและเลขที่เดิม เช่น ม.1/3 → ม.2/3 · ชั้นที่เลือกเป็น "จบการศึกษา" จะถูกลบออกจากทะเบียน</p>
-        <label class="f">ชั้นที่จบการศึกษา<select id="top">${grades.map(x => `<option value="${x}" ${x === top ? 'selected' : ''}>ม.${x}</option>`).join('')}</select></label>
+      const top = grades[grades.length - 1], maxG = k => (k[0] === 'ป' ? 6 : 6);
+      const act = Object.fromEntries(grades.map(k => [k, k === top || +k.slice(1) >= maxG(k) ? 'grad' : 'up']));
+      const plan = () => {
+        const up = [], grad = [], keep = [], warn = [];
+        all.forEach(x => { const k = g(x); if (!k) return keep.push(x); const a = act[k.p + k.g];
+          (a === 'up' ? up : a === 'grad' ? grad : keep).push(x); });
+        // ห้องปลายทางที่ยังมีนักเรียนเดิมไม่ได้ขยับ → จะปนกัน
+        grades.filter(k => act[k] === 'up').forEach(k => { const to = k[0] + (+k.slice(1) + 1);
+          const stay = keep.filter(x => { const q = g(x); return q && q.p + q.g === to; }).length;
+          if (stay) warn.push(`${k[0]}.${to.slice(1)} ยังมีนักเรียนเดิม ${stay} คนที่ "ไม่เปลี่ยน" — คนจาก ${k[0]}.${k.slice(1)} จะไปปนในห้องเดียวกัน`); });
+        return { up, grad, keep, warn };
+      };
+      const v = await modal(`<h2>เลื่อนชั้น / ขึ้นปีการศึกษาใหม่</h2>
+        <p class="muted small">ใช้เลขห้องและเลขที่เดิม เช่น ม.1/3 → ม.2/3 · "จบการศึกษา" = ลบออกจากทะเบียน · เปลี่ยนภาคเรียน 1 → 2 ในปีเดียวกันไม่ต้องเลื่อนชั้น</p>
+        <table class="t"><thead><tr><th>ชั้น</th><th>นักเรียน</th><th>ทำอะไร</th></tr></thead><tbody>
+        ${grades.map(k => { const n = all.filter(x => { const q = g(x); return q && q.p + q.g === k; }).length, gg = +k.slice(1);
+          return `<tr><td><b>${k[0]}.${gg}</b></td><td>${n} คน</td><td><select data-g="${k}" style="width:auto">
+            ${gg < maxG(k) ? `<option value="up" ${act[k] === 'up' ? 'selected' : ''}>เลื่อนขึ้น ${k[0]}.${gg + 1}</option>` : ''}
+            <option value="grad" ${act[k] === 'grad' ? 'selected' : ''}>จบการศึกษา (ลบ)</option>
+            <option value="keep" ${act[k] === 'keep' ? 'selected' : ''}>ไม่เปลี่ยน</option></select></td></tr>`; }).join('')}</tbody></table>
         <p class="small" id="pv"></p>
-        <button class="btn" id="okp">เลื่อนชั้น</button><button class="btn secondary" data-v="">ยกเลิก</button>`,
+        <button class="btn" id="okp">ยืนยัน</button><button class="btn secondary" data-v="">ยกเลิก</button>`,
         (m, done) => {
-          const upd = () => { const t = +m.querySelector('#top').value, grad = all.filter(x => g(x) && g(x).g >= t).length, up = all.filter(x => g(x) && g(x).g < t).length;
-            m.querySelector('#pv').innerHTML = `เลื่อนชั้น <b>${up}</b> คน · จบการศึกษา (ลบ) <b>${grad}</b> คน · ห้องรูปแบบอื่นไม่เปลี่ยน ${all.length - up - grad} คน`; };
-          m.querySelector('#top').onchange = upd; upd(); m.querySelector('#okp').onclick = () => done(m.querySelector('#top').value);
+          const upd = () => { const P = plan();
+            m.querySelector('#pv').innerHTML = `เลื่อนชั้น <b>${P.up.length}</b> คน · จบการศึกษา (ลบ) <b>${P.grad.length}</b> คน · ไม่เปลี่ยน ${P.keep.length} คน`
+              + P.warn.map(w => `<br><span class="warn-txt">⚠ ${esc(w)}</span>`).join('');
+            m.querySelector('#okp').disabled = !P.up.length && !P.grad.length; };
+          m.querySelectorAll('[data-g]').forEach(sel => (sel.onchange = () => { act[sel.dataset.g] = sel.value; upd(); }));
+          upd(); m.querySelector('#okp').onclick = () => done('ok');
         });
-      if (!v) return;
-      const t = +v;
+      if (v !== 'ok') return;
+      const P = plan();
+      if (P.warn.length && !(await confirmBox('นักเรียนจะปนกันในห้องเดียวกัน', P.warn.join(' · ') + ' — ยืนยันต่อหรือไม่?', 'ยืนยันต่อ', true))) return;
       try {
         await schoolBackup('ก่อนเลื่อนชั้น');
-        const grad = all.filter(x => g(x) && g(x).g >= t).map(x => x.student_id);
-        const up = all.filter(x => g(x) && g(x).g < t).map(x => { const k = g(x); return { ...x, class_name: `${k.p}.${k.g + 1}/${k.r}` }; });
-        if (grad.length) await db.deleteStudents(grad);
-        if (up.length) await db.saveStudents(up);
-        stuClass = null; toast(`เลื่อนชั้น ${up.length} คน · จบการศึกษา ${grad.length} คน`, 5000); render();
+        if (P.grad.length) await db.deleteStudents(P.grad.map(x => x.student_id));
+        if (P.up.length) await db.saveStudents(P.up.map(x => { const k = g(x); return { ...x, class_name: `${k.p}.${k.g + 1}/${k.r}` }; }));
+        stuClass = null; toast(`เลื่อนชั้น ${P.up.length} คน · จบการศึกษา ${P.grad.length} คน`, 5000); render();
       } catch (err) { toast(err.message, 5000); }
     };
     $('#wipe').onclick = async () => {
@@ -1896,15 +1914,34 @@ ${e.subject ? e.name + ' ' : ''}(${fmt(maxOf(e))})`, w: 10, align: 'center' })),
     $app.querySelectorAll('[data-ed]').forEach(b => (b.onclick = () => editOne(stu(b.dataset.ed))));
     $app.querySelectorAll('[data-del]').forEach(b => (b.onclick = async () => {
       const x = stu(b.dataset.del);
-      if (!(await confirmBox(`ลบ ${x.name}?`, `รหัส ${x.student_id} ออกจากทะเบียน (ผลสอบเดิมไม่หาย แค่จะไม่แสดงชื่อ)`, 'ลบ', true))) return;
-      try { await db.deleteStudents([x.student_id]); toast('ลบแล้ว'); render(); } catch (err) { toast(err.message); }
+      if (!(await confirmBox(`ลบ ${x.name}?`, `รหัส ${x.student_id} ออกจากทะเบียน · คนที่เลขที่ถัดไปจะเลื่อนเลขที่ขึ้นมาแทน (ผลสอบเดิมไม่หาย)`, 'ลบ', true))) return;
+      try {
+        await db.deleteStudents([x.student_id]);
+        const n = await renumberRooms([normRoom(x.class_name)], [x.student_id]);
+        toast(`ลบแล้ว${n ? ` · เลื่อนเลขที่ ${n} คน` : ''}`); render();
+      } catch (err) { toast(err.message); }
     }));
+    const rn = $('#renum'); if (rn) rn.onclick = async () => {
+      if (!(await confirmBox(`เรียงเลขที่ใหม่ ห้อง ${stuClass || 'ไม่ระบุห้อง'}?`, 'เลขที่จะเรียงเป็น 1, 2, 3 … ตามลำดับเดิม ไม่มีเลขข้าม', 'เรียงใหม่'))) return;
+      try { const n = await renumberRooms([stuClass]); toast(n ? `เปลี่ยนเลขที่ ${n} คน` : 'เลขที่เรียงอยู่แล้ว'); render(); } catch (err) { toast(err.message); }
+    };
     const dc = $('#delcls'); if (dc) dc.onclick = async () => {
       if (!(await confirmBox(`ลบรายชื่อห้อง ${stuClass || 'ไม่ระบุห้อง'}?`, `${list.length} คน ออกจากทะเบียน (ผลสอบเดิมไม่หาย)`, 'ลบทั้งห้อง', true))) return;
       try { await db.deleteStudents(list.map(x => x.student_id)); toast(`ลบ ${list.length} คนแล้ว`); stuClass = null; render(); } catch (err) { toast(err.message); }
     };
   }
 
+  /* เรียงเลขที่ใหม่ 1..n ในห้อง (ตามลำดับเลขที่เดิม) → บันทึกเฉพาะคนที่เลขเปลี่ยน */
+  async function renumberRooms(rooms, removed = []) {
+    const gone = new Set(removed.map(String)), changed = [];
+    for (const room of rooms) {
+      const list = [...ROSTER.values()].filter(x => normRoom(x.class_name) === room && !gone.has(String(x.student_id)))
+        .sort((a, b) => (a.number ?? 1e4) - (b.number ?? 1e4) || String(a.student_id).localeCompare(String(b.student_id), 'th', { numeric: true }));
+      list.forEach((x, i) => { if (x.number !== i + 1) changed.push({ ...x, number: i + 1 }); });
+    }
+    if (changed.length) await db.saveStudents(changed);
+    return changed.length;
+  }
   /* ไฟล์สำรองของโรงเรียน: ทะเบียน + วิชา/ห้องที่ครูสอน (เก็บครูด้วยอีเมล เพื่อกู้ข้ามระบบได้) */
   async function schoolBackup(note = '') {
     const [students, teaching, teachers] = await Promise.all([db.listStudents(), db.listTeaching ? db.listTeaching().catch(() => []) : [], db.listTeachers()]);

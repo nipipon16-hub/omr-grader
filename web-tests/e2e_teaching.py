@@ -68,6 +68,11 @@ try:
         assert bk["kind"] == "omr-school-backup" and len(bk["students"]) == 4 and len(bk["teaching"]) == 3, (len(bk["students"]), len(bk["teaching"]))
         assert all(t["teacher_email"] == "t2@t.th" for t in bk["teaching"])
         # เลื่อนชั้น: ม.3 จบ → ลบ 1 คน, ม.2/3 → ม.3/3, ม.2/4 → ม.3/4 (ดาวน์โหลดสำรองให้อัตโนมัติก่อน)
+        # เลือกทีละชั้น: ม.3 "ไม่เปลี่ยน" แต่ ม.2 เลื่อนขึ้น → เตือนว่าจะปนกัน
+        pg.locator("#promote").click(); expect(pg.locator("#pv")).to_contain_text("เลื่อนชั้น 3 คน · จบการศึกษา (ลบ) 1 คน")
+        pg.locator('[data-g="ม3"]').select_option("keep"); expect(pg.locator("#pv")).to_contain_text("ม.3 ยังมีนักเรียนเดิม 1 คน")
+        pg.locator('[data-g="ม2"]').select_option("keep"); expect(pg.locator("#okp")).to_be_disabled()
+        pg.locator(".modal [data-v='']").click()
         pg.locator("#promote").click(); expect(pg.locator("#pv")).to_contain_text("เลื่อนชั้น 3 คน · จบการศึกษา (ลบ) 1 คน")
         with pg.expect_download() as d: pg.locator("#okp").click()
         assert "ก่อนเลื่อนชั้น" in d.value.suggested_filename, d.value.suggested_filename
@@ -86,6 +91,11 @@ try:
         pg.locator(".modal [data-v=ok]").click(); expect(pg.locator("#toast")).to_contain_text("ลบคนเดิม 1 คน")
         pg.locator("#cls").select_option("ม.2/3"); expect(pg.locator("table.t tbody tr")).to_have_count(2)
         expect(pg.get_by_text("นายบี สอง")).to_have_count(0); expect(pg.get_by_text("นายใหม่ เก้า")).to_be_visible()
+        # ลบเลขที่ 1 → คนถัดไปเลื่อนเป็นเลขที่ 1
+        pg.locator('[data-del="20001"]').click(); pg.locator(".modal [data-v=ok]").click()
+        expect(pg.locator("#toast")).to_contain_text("เลื่อนเลขที่ 1 คน")
+        expect(pg.locator("table.t tbody tr")).to_have_count(1)
+        assert pg.locator("table.t tbody tr").first.inner_text().split("\t")[:2] == ["1", "20009"], pg.locator("table.t tbody tr").first.inner_text()
         # ล้างวิชาที่สอนทั้งหมด
         pg.goto(URL + "#/teaching"); pg.locator("#tclear").click()
         with pg.expect_download() as d: pg.locator(".modal [data-v=ok]").click()
