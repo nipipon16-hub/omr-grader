@@ -251,7 +251,7 @@
   }
 
   // ------------------------------------------------------------------ reader
-  const T = { filled: 0.40, faint: 0.08, margin: 0.25 };   // faint 0.08: จุดเล็ก/ฝนจางจะถูกส่งให้ครูดู ไม่ถูกนับเป็นว่างเงียบ ๆ
+  const T = { filled: 0.40, faint: 0.08, margin: 0.25, double: 0.55 };   // faint 0.08: จุดเล็ก/ฝนจางจะถูกส่งให้ครูดู ไม่ถูกนับเป็นว่างเงียบ ๆ
 
   function background(gray) {
     const small = new cv.Mat(), bg = new cv.Mat();
@@ -296,7 +296,8 @@
     const darkness = d.map(v => Math.round(v * 1000) / 1000);
     if (marked === 0) return { status: d[best] >= T.faint ? 'uncertain' : 'blank', choice: null, darkness };
     if (marked === 1) return { status: second < T.faint || gap >= T.margin ? 'ok' : 'uncertain', choice: best, darkness };
-    if (gap >= T.margin) return { status: 'uncertain', choice: best, darkness };
+    // ฝน 2 วงแต่ต่างกันชัด → มักเป็นลบไม่สะอาด: เดาตัวเข้มสุดให้ครูยืนยัน · แต่ถ้าวงที่ 2 เข้มจริง (≥ T.double) = ฝนหลายวง
+    if (gap >= T.margin && second < T.double) return { status: 'uncertain', choice: best, darkness };
     return { status: 'multiple', choice: null, darkness };
   }
 
