@@ -246,17 +246,3 @@ create policy "teaching admin update" on public.teaching for update using (publi
 drop policy if exists "teaching admin delete" on public.teaching;
 create policy "teaching admin delete" on public.teaching for delete using (public.is_admin());
 
--- ===== v7: การตัดเกรด (สัดส่วนคะแนน + เกณฑ์) ต่อ ครู × วิชา × ห้อง × ภาคเรียน =====
-create table if not exists public.grade_settings (
-  teacher_id uuid not null default auth.uid() references public.profiles(id) on delete cascade,
-  subject    text not null default '' check (length(subject) <= 120),
-  class_name text not null default '' check (length(class_name) <= 40),
-  term       text not null default '' check (length(term) <= 20),
-  config     jsonb not null default '{}'::jsonb check (octet_length(config::text) < 20000),
-  updated_at timestamptz not null default now(),
-  primary key (teacher_id, subject, class_name, term)
-);
-alter table public.grade_settings enable row level security;
-drop policy if exists "own grade settings" on public.grade_settings;
-create policy "own grade settings" on public.grade_settings for all
-  using (teacher_id = auth.uid() and public.is_active()) with check (teacher_id = auth.uid() and public.is_active());

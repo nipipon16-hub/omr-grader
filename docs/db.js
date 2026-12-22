@@ -228,12 +228,6 @@
       // วิชา/ห้องที่ครูสอน (แอดมินเห็นทั้งหมด · ครูเห็นของตัวเอง)
       async listTeaching() { return cached('teaching', async () => must(await sb.from('teaching').select('id, teacher_id, subject_code, subject, class_name').order('subject').order('class_name'))); },
       async addTeaching(rows) { must(await sb.from('teaching').upsert(rows.map(r => pick(r, TEACH_FIELDS)), { onConflict: 'teacher_id,subject_code,subject,class_name', ignoreDuplicates: true })); },
-      // การตัดเกรดของครูคนนี้
-      async getGradeSettings(k) {
-        const r = must(await sb.from('grade_settings').select('config').eq('teacher_id', profile.id).eq('subject', k.subject).eq('class_name', k.class_name).eq('term', k.term).maybeSingle());
-        return r ? r.config : null;
-      },
-      async saveGradeSettings(k, config) { must(await sb.from('grade_settings').upsert({ teacher_id: profile.id, subject: k.subject, class_name: k.class_name, term: k.term, config, updated_at: nowISO() })); },
       async deleteTeaching(ids) { for (let i = 0; i < ids.length; i += 200) must(await sb.from('teaching').delete().in('id', ids.slice(i, i + 200))); },
     };
   }
@@ -396,8 +390,6 @@
           if (!all.some(x => TEACH_FIELDS.map(f => x[f]).join('|') === k)) all.push({ id: ++id, ...pick(r, TEACH_FIELDS) }); });
         set('omr_demo_teaching', all);
       },
-      async getGradeSettings(k) { await tick(); return get('omr_demo_grades', {})[[profile.id, k.subject, k.class_name, k.term].join('|')] || null; },
-      async saveGradeSettings(k, config) { const all = get('omr_demo_grades', {}); all[[profile.id, k.subject, k.class_name, k.term].join('|')] = config; set('omr_demo_grades', all); },
       async deleteTeaching(ids) { needAdmin(); set('omr_demo_teaching', get('omr_demo_teaching', []).filter(r => !ids.includes(r.id))); },
     };
   }

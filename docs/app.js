@@ -1422,9 +1422,7 @@
         <button class="btn green" id="xlsx" style="flex:1">${I.down} ส่งออก Excel</button>
         <button class="btn" id="pdf" style="flex:1">${I.down} ส่งออก PDF</button>
         ${own.length ? '<button class="btn danger" id="del" style="flex:1">ย้ายทั้งห้องไปถังขยะ</button>' : ''}
-      </div>
-      <div id="grading"></div>`;
-    renderGrading($('#grading'), g);
+      </div>`;
     $('#xlsx').onclick = async () => {
       const b = $('#xlsx'); b.disabled = true;
       try {
@@ -1733,70 +1731,6 @@ ${e.subject ? e.name + ' ' : ''}(${fmt(maxOf(e))})`, w: 10, align: 'center' })),
       signers: SIGNERS, summaryTitle: 'สรุปผล',
       summary: [['จำนวนนักเรียน', `${rows.length} คน`], ['มีคะแนนอย่างน้อย 1 ครั้ง', `${pcts.length} คน`], ['ร้อยละเฉลี่ย', st ? fmt(st.mean) : '-'],
         ['ร้อยละสูงสุด / ต่ำสุด', st ? `${fmt(st.max)} / ${fmt(st.min)}` : '-'], [`ผ่านเกณฑ์ร้อยละ ${PASS * 100}`, `${p} คน`], ['ไม่ผ่านเกณฑ์', `${pcts.length - p} คน`]] };
-  }
-
-  // ------------------------------------------------------------------ ตัดเกรด (ต่อ วิชา × ห้อง × ภาคเรียน)
-  /* ใช้คะแนนสอบล้วน: ร้อยละ = คะแนนรวมทุกการสอบของวิชา ÷ คะแนนเต็มรวม × 100 → ตัดเกรดตามเกณฑ์ */
-  const GRADE_DEFAULT = () => ({
-    cuts: [[80, '4'], [75, '3.5'], [70, '3'], [65, '2.5'], [60, '2'], [55, '1.5'], [50, '1'], [0, '0']],
-    missing: 'zero', round: true });
-  const subjOf = e => e.subject || e.name;
-  function computeGrades(g, subject, cfg) {
-    const { exams, rows, maxOf } = gradebookData({ ...g, exams: g.exams.filter(e => subjOf(e) === subject) });
-    const full = exams.reduce((a, e) => a + maxOf(e), 0) || 1;
-    const cuts = cfg.cuts.slice().sort((a, b) => b[0] - a[0]);
-    const out = rows.map(r => {
-      const pct = (r.total / full) * 100, t = cfg.round ? Math.round(pct) : pct;
-      const grade = r.missing && cfg.missing === 'r' ? 'ร' : (cuts.find(([c]) => t >= c) || [0, '0'])[1];
-      return { sid: r.sid, sc: r.sc, total: r.total, pct, grade, missing: r.missing, none: r.missing === exams.length };
-    });
-    const dist = {}; out.filter(r => !r.none).forEach(r => { dist[r.grade] = (dist[r.grade] || 0) + 1; });
-    return { exams, maxOf, full, rows: out, dist };
-  }
-  async function renderGrading(box, g) {
-    const subjects = [...new Set(g.exams.map(subjOf))].sort((a, b) => a.localeCompare(b, 'th'));
-    if (!subjects.length) { box.innerHTML = ''; return; }
-    const subject = box.dataset.subject && subjects.includes(box.dataset.subject) ? box.dataset.subject : subjects[0];
-    const key = () => ({ subject, class_name: g.c || '', term: g.t || '' });
-    const saved = (await db.getGradeSettings(key()).catch(() => null)) || {};
-    const cfg = { ...GRADE_DEFAULT(), ...(saved.cuts ? { cuts: saved.cuts } : {}), ...(saved.missing ? { missing: saved.missing } : {}), ...('round' in saved ? { round: saved.round } : {}) };
-    let rt = 0; const redraw = () => { clearTimeout(rt); rt = setTimeout(draw, 0); };   // เลื่อนวาดใหม่ ไม่ให้ชนกับ blur ของช่องที่กำลังแก้
-    const r2 = v => String(Math.round(v * 100) / 100);            // ร้อยละ 2 ตำแหน่ง (ใกล้เส้นตัดเกรดจะเห็นชัด)
-    const draw = () => {
-      const R = computeGrades(g, subject, cfg), gradesOrder = cfg.cuts.map(c => c[1]).concat(cfg.missing === 'r' ? ['ร'] : []);
-      box.innerHTML = `<div class="card"><div class="row between" style="align-items:center"><b>ตัดเกรด (คะแนนสอบ)</b>
-          ${subjects.length > 1 ? `<select id="g-subj" style="width:auto">${subjects.map(x => `<option ${x === subject ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>` : `<span class="muted small">${esc(subject)}</span>`}</div>
-        <p class="muted small" style="margin:0">ร้อยละ = คะแนนรวม ${R.exams.length} การสอบ ÷ คะแนนเต็มรวม ${fmt(R.full)} × 100</p>
-        <details id="g-set"${box.dataset.open ? ' open' : ''}><summary class="small"><b>เกณฑ์ตัดเกรด</b> — 4 ตั้งแต่ ${cfg.cuts[0][0]} · 1 ตั้งแต่ ${(cfg.cuts.find(c => c[1] === '1') || [50])[0]}${cfg.round ? ' · ปัดเศษ' : ''}${cfg.missing === 'r' ? ' · ขาดสอบได้ ร' : ''}</summary>
-          <div class="small muted" style="margin-top:8px">ร้อยละตั้งแต่ … ได้เกรด</div>
-          <div class="cut-grid">${cfg.cuts.map(([c, gr], i) => `<label class="chk"><input type="number" min="0" max="100" data-cut="${i}" value="${c}" style="width:78px"> → <b>${esc(gr)}</b></label>`).join('')}</div>
-          <label class="chk"><input type="checkbox" id="g-round" ${cfg.round ? 'checked' : ''}> ปัดเศษร้อยละเป็นจำนวนเต็มก่อนตัดเกรด (.5 ปัดขึ้น)</label>
-          <label class="chk"><input type="checkbox" id="g-r" ${cfg.missing === 'r' ? 'checked' : ''}> ขาดสอบครั้งใดครั้งหนึ่ง → ให้ "ร" (ไม่ติ๊ก = นับครั้งที่ขาดเป็น 0)</label>
-          <button class="btn sm" id="g-save" style="width:auto;margin-top:6px">บันทึกเกณฑ์</button></details>
-        <div class="table-wrap"><table class="t grades">
-          <thead><tr><th>เลขที่</th><th>รหัส</th><th>ชื่อ-สกุล</th>${R.exams.map(e => `<th>${esc(e.name)}<br><span class="muted small">(${fmt(R.maxOf(e))})</span></th>`).join('')}<th>รวม<br><span class="muted small">(${fmt(R.full)})</span></th><th>ร้อยละ</th><th>เกรด</th></tr></thead>
-          <tbody>${R.rows.map(r => `<tr class="${r.none ? 'muted' : ''}"><td>${numOf(r.sid) ?? ''}</td><td>${esc(r.sid)}</td><td class="nm">${esc(nameOf(r.sid))}</td>
-            ${r.sc.map(x => `<td>${x ? fmt(x.score) : '-'}</td>`).join('')}<td>${r.none ? '-' : fmt(r.total)}</td><td><b>${r.none ? '-' : r2(r.pct)}</b></td>
-            <td><b>${r.none ? '-' : esc(r.grade)}</b>${r.missing && !r.none ? `<br><span class="small warn-txt">ขาด ${r.missing}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>
-        <p class="small">${gradesOrder.filter(x => R.dist[x]).map(x => `เกรด ${esc(x)}: <b>${R.dist[x]}</b>`).join(' · ') || 'ยังไม่มีคะแนน'}</p>
-        <button class="btn green" id="g-xlsx">${I.down} ส่งออกเกรดเป็น Excel</button></div>`;
-      const s = box.querySelector('#g-subj'); if (s) s.onchange = () => { box.dataset.subject = s.value; renderGrading(box, g); };
-      box.querySelector('#g-set').ontoggle = ev => { box.dataset.open = ev.target.open ? '1' : ''; };
-      box.querySelectorAll('[data-cut]').forEach(el => (el.onchange = () => { cfg.cuts[+el.dataset.cut][0] = Math.max(0, Math.min(100, +el.value || 0)); redraw(); }));
-      box.querySelector('#g-round').onchange = ev => { cfg.round = ev.target.checked; redraw(); };
-      box.querySelector('#g-r').onchange = ev => { cfg.missing = ev.target.checked ? 'r' : 'zero'; redraw(); };
-      box.querySelector('#g-save').onclick = async () => { try { await db.saveGradeSettings(key(), cfg); toast('บันทึกเกณฑ์ตัดเกรดแล้ว'); } catch (err) { toast(err.message, 5000); } };
-      const title = `${subject}_${g.c || 'ไม่ระบุห้อง'}${g.t ? '_' + g.t : ''}`;
-      box.querySelector('#g-xlsx').onclick = async () => {
-        const head = ['เลขที่', 'เลขประจำตัว', 'ชื่อ-สกุล', ...R.exams.map(e => `${e.name} (${R.maxOf(e)})`), `รวม (${R.full})`, 'ร้อยละ', 'เกรด'];
-        await downloadXlsx(`เกรด_${safeName(title)}.xlsx`, [
-          { name: 'เกรด', rows: [head, ...R.rows.map(r => [numOf(r.sid) ?? '', r.sid, nameOf(r.sid), ...r.sc.map(x => (x ? +x.score : '')),
-            r.none ? '' : r.total, r.none ? '' : Math.round(r.pct * 100) / 100, r.none ? '' : r.grade])] },
-          { name: 'เกณฑ์', rows: [['ร้อยละตั้งแต่', 'เกรด'], ...cfg.cuts, [], ['ปัดเศษก่อนตัดเกรด', cfg.round ? 'ใช่' : 'ไม่'], ['ขาดสอบ', cfg.missing === 'r' ? 'ให้ ร' : 'นับเป็น 0']] },
-        ]);
-      };
-    };
-    draw();
   }
 
   /* นำเข้ารายชื่อจาก PDF: มีตัวหนังสือ → อ่านตรง ๆ · เป็นภาพสแกน → แปลงหน้าเป็นภาพแล้ว OCR */

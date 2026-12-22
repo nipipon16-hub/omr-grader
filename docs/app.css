@@ -193,15 +193,8 @@ table.gradebook td.nm { white-space: nowrap; text-align: left; }
 .room-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(78px, 1fr)); gap: 4px 8px; margin: 4px 0 8px; }
 .chk { display: flex; align-items: center; gap: 4px; font-size: 14px; }
 .item.sel { outline: 2px solid var(--brand, #2563EB); }
-.cut-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 4px 10px; }
 #netbar { position: fixed; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 60; background: #1F2937; color: #fff;
   border-radius: 12px; padding: 10px 14px; font-size: 14px; display: flex; align-items: center; gap: 10px; box-shadow: 0 6px 20px rgba(0,0,0,.25); }
 #netbar button { margin-left: auto; border: 0; background: #22C55E; color: #fff; border-radius: 8px; padding: 6px 12px; font: inherit; cursor: pointer; }
 body.camera #netbar { bottom: auto; top: calc(78px + env(safe-area-inset-top)); left: 50%; right: auto; transform: translateX(-50%); width: min(520px, calc(100% - 24px)); }
 
-/* ตารางตัดเกรด: หน้าตาเหมือนสมุดคะแนน */
-table.grades th, table.grades td { white-space: nowrap; text-align: center; padding: 8px 10px; }
-table.grades th:first-child, table.grades td:first-child { position: sticky; left: 0; background: var(--card); text-align: left; z-index: 1; }
-table.grades thead th { position: sticky; top: 0; background: #F9FAFB; z-index: 2; vertical-align: bottom; }
-table.grades tbody tr:nth-child(even) td { background: #FAFAFB; }
-table.grades td.nm { white-space: nowrap; text-align: left; }
