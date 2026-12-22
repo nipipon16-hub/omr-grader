@@ -30,7 +30,7 @@ try:
         pg.locator("details summary").click(); pg.fill("#paste", "กขคง" * 10)
         pg.get_by_role("button", name="ใช้ข้อความนี้").click(); pg.get_by_role("button", name="บันทึกเฉลย").click()
         expect(pg.get_by_text("ค22101 · ม.2/3")).to_be_visible()
-        pg.get_by_role("button", name="กระดาษคำตอบ พิมพ์").click()
+        pg.get_by_role("button", name="กระดาษ พิมพ์").click()
         expect(pg.locator("#print-area img").first).to_be_visible(timeout=90000)
         pg.screenshot(path="/tmp/sheet_2up_page.png", full_page=True)
         src = pg.locator("#print-area img").first.get_attribute("src")

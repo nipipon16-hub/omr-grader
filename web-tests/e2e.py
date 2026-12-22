@@ -60,7 +60,7 @@ try:
         expect(pg.get_by_role("button", name="สแกนกระดาษคำตอบ")).to_be_visible(); shot("exam")
         exam_url = pg.url
         # กระดาษคำตอบ
-        pg.get_by_role("button", name="กระดาษคำตอบ พิมพ์").click()
+        pg.get_by_role("button", name="กระดาษ พิมพ์").click()
         expect(pg.locator("#print-area img").first).to_be_visible(timeout=90000); shot("sheet")
         w = pg.evaluate("document.querySelector('#print-area img').naturalWidth"); assert w == 1240, w
         pg.goto(exam_url)

@@ -206,3 +206,4 @@ body.camera #netbar { bottom: auto; top: calc(78px + env(safe-area-inset-top)); 
 .item.tile .t span { font-size: 13px; line-height: 1.4; }
 .card > .list { gap: 8px; }
 .card .item.tile { background: #F7F8FA; }
+.row.wrap > .f.grow { flex: 1 1 220px; }              /* ช่องเลือกในแถว: จอแคบให้กว้างเต็มบรรทัด ปุ่มขึ้นบรรทัดใหม่ */
