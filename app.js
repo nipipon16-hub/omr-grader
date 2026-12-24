@@ -233,6 +233,10 @@
   /* ชื่อ/ตราโรงเรียน: ใช้ค่ากลางที่แอดมินตั้งเท่านั้น (ที่เดียว) */
   const schoolName = () => ((db.school && db.school()) || {}).name || '';
   const schoolLogo = () => ((db.school && db.school()) || {}).logo || null;
+  const schoolNameEn = () => (((db.school && db.school()) || {}).name_en || '').trim();
+  const TH_MONTHS = ['มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน', 'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'];
+  /* '2027-01-05' → 'วันที่ 5 มกราคม 2570' (ค่าอื่นคืนตามเดิม) */
+  const thaiDate = d => { const m = String(d || '').match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? `วันที่ ${+m[3]} ${TH_MONTHS[+m[2] - 1]} ${+m[1] + 543}` : String(d || ''); };
   /* ---- ออฟไลน์: แถบบอกจำนวนผลที่รอส่ง + ส่งเองเมื่อกลับมาออนไลน์ */
   function updateNetBar() {
     let bar = document.getElementById('netbar');
@@ -662,37 +666,31 @@
       line(lx, xEnd, y + 6);
       if (value) t(value, lx + 8, y - 2, size, false);
     };
-    // แถวบน (y 36-170): ตรา + ชื่อกระดาษ + ชื่อโรงเรียน / วิชา + รหัสวิชา
-    //   ตราห่างมุมดำซ้ายบน ≥ 25px และชื่อกระดาษจบก่อนแถบดำกลาง (x 490) ไม่ให้กวนการหากระดาษ
+    // แถวบน (y 30-170): ตรา | ชื่อโรงเรียน ไทย/อังกฤษ | (แถบดำกลาง) | "กระดาษคำตอบ" + คำเตือนสีแดง
+    //   ตราห่างมุมดำซ้ายบน ≥ 25px · ข้อความซ้ายจบก่อนแถบดำ (x 490) ข้อความขวาเริ่มหลัง x 775
     let tx = 120;
-    profile = { ...(profile || {}), logo: schoolLogo(), school: schoolName() };
-    if (profile && profile.logo) {
-      try { const im = await loadImg(profile.logo); const S = 84, s = S / Math.max(im.width, im.height);
-        g.drawImage(im, 118 + (S - im.width * s) / 2, 34 + (S - im.height * s) / 2, im.width * s, im.height * s); tx = 214; } catch (err) { /* ข้ามตรา */ }
+    profile = { ...(profile || {}), logo: schoolLogo(), school: schoolName(), schoolEn: schoolNameEn() };
+    if (profile.logo) {
+      try { const im = await loadImg(profile.logo); const S = 92, s = S / Math.max(im.width, im.height);
+        g.drawImage(im, 116 + (S - im.width * s) / 2, 30 + (S - im.height * s) / 2, im.width * s, im.height * s); tx = 222; } catch (err) { /* ข้ามตรา */ }
     }
     const fit = (str, bold, size, maxW) => { g.font = `${bold ? 700 : 400} ${size}px ${FONT_TH}`;
-      while (size > 14 && textW(g, str) > maxW) { size -= 1; g.font = `${bold ? 700 : 400} ${size}px ${FONT_TH}`; } return size; };
-    t('กระดาษคำตอบ', tx, 104, fit('กระดาษคำตอบ', true, 44, 470 - tx), true);       // จบก่อนแถบดำ (x 490)
-    if (profile && profile.school) {     // ชื่อโรงเรียน: อยู่ในกรอบ x 775–1120 เท่านั้น (ห่างแถบดำและมุมดำขวาบน) ยาวเกินขึ้น 2 บรรทัด
-      const X0 = 775, X1 = 1120, W = X1 - X0, name = profile.school.trim();
-      g.save(); g.beginPath(); g.rect(X0, 40, W, 90); g.clip();
-      if (fit(name, false, 26, W) >= 18) t(name, X1, 104, fit(name, false, 26, W), false, 'right');
-      else {
-        const words = name.split(/\s+/); let a = name.slice(0, Math.ceil(name.length / 2)), b = name.slice(Math.ceil(name.length / 2));
-        g.font = `400 22px ${FONT_TH}`; let best = Infinity;
-        for (let k = 1; k < words.length; k++) {           // แบ่ง 2 บรรทัดตรงช่องว่างที่ทำให้บรรทัดยาวสุดสั้นที่สุด
-          const x = words.slice(0, k).join(' '), y = words.slice(k).join(' '), m = Math.max(textW(g, x), textW(g, y));
-          if (m < best) { best = m; a = x; b = y; }
-        }
-        const sz = Math.max(12, Math.min(fit(a, false, 22, W), fit(b, false, 22, W)));
-        const cut = str => { g.font = `400 ${sz}px ${FONT_TH}`; while (str.length > 1 && textW(g, str) > W) str = str.slice(0, -2) + '…'; return str; };
-        a = cut(a); b = cut(b);
-        t(a, X1, 92, sz, false, 'right'); t(b, X1, 92 + sz + 4, sz, false, 'right');
-      }
-      g.restore();
+      while (size > 12 && textW(g, str) > maxW) { size -= 1; g.font = `${bold ? 700 : 400} ${size}px ${FONT_TH}`; } return size; };
+    const fitT = (str, x, y, size, bold, maxW, align = 'left') => { if (str) t(str, x, y, fit(str, bold, size, maxW), bold, align); };
+    const H = e.header || {};
+    if (profile.school) {
+      fitT(profile.school.trim(), tx, profile.schoolEn ? 74 : 88, 28, true, 470 - tx);
+      if (profile.schoolEn) fitT(profile.schoolEn.trim(), tx, 106, 21, false, 470 - tx);
     }
-    field('วิชา', e.subject || '', tx, 820, 158, 26);
-    field('รหัสวิชา', e.subject_code || '', 840, 1140, 158, 26);
+    t('กระดาษคำตอบ', 1120, 100, fit('กระดาษคำตอบ', true, 46, 340), true, 'right');
+    // คำเตือน (สีแดง; แบบขาวดำเป็นสีดำ)
+    { const red = theme === 'green' ? '#C81E1E' : ink, w1 = 'ห้ามเขียนออกนอกกรอบที่กำหนดให้', w2 = 'ห้ามใช้ปากกาลบคำผิดลบคำตอบ';
+      g.fillStyle = red; const sz = fit(w1 + '  |  ' + w2, true, 24, 1000);
+      g.font = `700 ${sz}px ${FONT_TH}`; const W1 = textW(g, w1), Wb = textW(g, '  |  '), W2 = textW(g, w2), x0 = 620 - (W1 + Wb + W2) / 2;
+      t(w1, x0, 152, sz, true); t('  |  ', x0 + W1, 152, sz, true); t(w2, x0 + W1 + Wb, 152, sz, true);
+      g.lineWidth = 1.5; g.strokeStyle = red; g.beginPath(); g.moveTo(x0 + W1 - textW(g, 'นอกกรอบ') - textW(g, 'ที่กำหนดให้'), 159); g.lineTo(x0 + W1 - textW(g, 'ที่กำหนดให้'), 159);
+      g.moveTo(x0 + W1 + Wb + textW(g, 'ห้าม'), 159); g.lineTo(x0 + W1 + Wb + textW(g, 'ห้ามใช้'), 159); g.stroke();
+      g.fillStyle = ink; g.strokeStyle = ink; }
     // รหัสนักเรียน: ป้าย + ช่องเขียนตัวเลขหลักละช่อง เหนือวงฝน
     const idb = L.idBubbles;
     if (idb.length) {
@@ -713,15 +711,36 @@
       const first = col * L.questionsPerColumn; if (first >= L.numQuestions) break;
       for (let c = 0; c < L.numChoices; c++) t(THAI[c], qb[first][c][0], qb[first][c][1] - 24, 24, true, 'center');
     }
-    // ช่องเขียน: ชื่อ เลขที่ ชั้น + คำแนะนำ
-    const X0 = 640, X1 = 1140;
-    field('ชื่อ-สกุล', '', X0, X1, 395);
-    field('เลขที่', '', X0, 860, 465); field('ชั้น', '', 885, X1, 465);
-    g.lineWidth = 1.5; g.strokeRect(X0, 500, X1 - X0, 150);
-    t('คำแนะนำ', X0 + 16, 530, 22, true);
-    ['• ใช้ดินสอ 2B ฝนให้เต็มวงและเข้ม', '• ฝนรหัสนักเรียนให้ครบทุกหลัก',
-      ...(L.rooms ? ['• ห้องหลักเดียวให้เติม 0 ข้างหน้า เช่น ม.2/1 → 2 / 01'] : []),
-      '• ถ้าจะแก้ ให้ลบให้สะอาด ห้ามขีดฆ่า'].forEach((s, i, a) => t(s, X0 + 16, 560 + i * (a.length > 3 ? 26 : 28), 20, false));
+    // คำแนะนำสั้น ๆ (เหนือแถบรหัสการสอบ y 268-308)
+    t('• ใช้ดินสอ 2B ฝนให้เต็มวงและเข้ม  • ฝนรหัสให้ครบทุกหลัก', 640, 206, fit('• ใช้ดินสอ 2B ฝนให้เต็มวงและเข้ม  • ฝนรหัสให้ครบทุกหลัก', false, 20, 495), false);
+    t(L.rooms ? '• ห้องหลักเดียวเติม 0 เช่น ม.2/1 → 2 / 01  • แก้ให้ลบสะอาด' : '• ถ้าจะแก้ ให้ลบให้สะอาด ห้ามขีดฆ่า', 640, 236,
+      fit(L.rooms ? '• ห้องหลักเดียวเติม 0 เช่น ม.2/1 → 2 / 01  • แก้ให้ลบสะอาด' : '• ถ้าจะแก้ ให้ลบให้สะอาด ห้ามขีดฆ่า', false, 20, 495), false);
+    // ตารางหัวกระดาษ (x 630-1140, y 336-636): วิชา · รหัสวิชา/ระดับ · ผู้สอน · วันสอบ/เวลา · ชื่อ-สกุล · เลขที่/ชั้น
+    const TX0 = 630, TX1 = 1140, TY = 336, RH = 50, LW = 104;
+    const rows = [
+      [['วิชา', e.subject || e.name || '']],
+      [['รหัสวิชา', e.subject_code || ''], ['ระดับ', H.level != null ? H.level : (e.class_name || '')]],
+      [['ผู้สอน', H.teacher != null ? H.teacher : (profile.name || '')]],
+      [['วันสอบ', thaiDate(H.date)], ['เวลา', H.time || '']],
+      [['ชื่อ-สกุล', '']],
+      [['เลขที่', ''], ['ชั้น', '']],
+    ];
+    g.lineWidth = 2; g.strokeRect(TX0, TY, TX1 - TX0, RH * rows.length);
+    g.lineWidth = 1.5;
+    rows.forEach((cells, i) => {
+      const y0 = TY + i * RH, yb = y0 + RH - 15;
+      if (i) { g.beginPath(); g.moveTo(TX0, y0); g.lineTo(TX1, y0); g.stroke(); }
+      const half = cells.length === 2 ? (cells[0][0] === 'วันสอบ' ? 0.6 : 0.5) : 1;
+      cells.forEach(([lab, val], k) => {
+        const cx0 = k ? TX0 + (TX1 - TX0) * half : TX0, cx1 = k || cells.length === 1 ? TX1 : TX0 + (TX1 - TX0) * half;
+        const lw = k ? 78 : LW;
+        if (k) { g.beginPath(); g.moveTo(cx0, y0); g.lineTo(cx0, y0 + RH); g.stroke(); }
+        g.beginPath(); g.moveTo(cx0 + lw, y0); g.lineTo(cx0 + lw, y0 + RH); g.stroke();
+        t(lab, cx0 + lw / 2, yb, fit(lab, true, 23, lw - 10), true, 'center');
+        fieldAt[lab] = [cx0 + lw + 10, yb, cx1 - cx0 - lw - 18];
+        if (val) fitT(String(val), cx0 + lw + 10, yb, 23, false, cx1 - cx0 - lw - 18);
+      });
+    });
     // เว้นขอบขาวรอบมุมดำ 4 มุมและแถบบอกทิศ แล้ววาดทับใหม่ — ข้อความ/ตราจะไม่มีทางติดเครื่องหมายที่ใช้หากระดาษ
     const ms = L.markerSize, q = 14;
     g.fillStyle = '#fff';
@@ -735,6 +754,7 @@
   }
 
   let sheetMode = (() => { try { return localStorage.getItem('omr_sheet_mode') || 'a5x2'; } catch (e) { return 'a5x2'; } })();
+  let hdrOpen = false;          // เปิดกล่องหัวกระดาษค้างไว้หลังบันทึก
   let sheetTheme = (() => { try { return localStorage.getItem('omr_sheet_theme') || 'green'; } catch (e) { return 'green'; } })();
   /* กระดาษคำตอบรายคน: เขียนชื่อ/เลขที่/ชั้น/รหัส และฝนวงรหัส + ชั้น/ห้องให้ (สีดำเข้มเสมอ ให้กล้องอ่านแน่นอน) */
   function personalizeSheet(base, x) {
@@ -784,11 +804,21 @@
     const T = db.user().role === 'admin' ? [] : await myTeaching(), tt = T.length ? teachOf(T, e) : null;
     if (T.length) rooms = rooms.filter(c => tt && tt.rooms.includes(c));     // ครูพิมพ์ได้เฉพาะห้องที่สอนวิชานี้
     let pickRoom = rooms.includes(normRoom(e.class_name)) ? normRoom(e.class_name) : rooms[0];
+    const Hs = e.header || {}, tm = String(Hs.time || '').match(/(\d{1,2}:\d{2})\s*[-–]\s*(\d{1,2}:\d{2})/);
+    const H0 = { teacher: Hs.teacher != null ? Hs.teacher : (db.user().name || ''), level: Hs.level != null ? Hs.level : (e.class_name || ''),
+      date: Hs.date || '', t1: tm ? tm[1].padStart(5, '0') : '', t2: tm ? tm[2].padStart(5, '0') : '' };
     const draw = () => {
       const a5 = sheetMode === 'a5x2';
       $app.innerHTML = `${topbar('กระดาษคำตอบ', `/exam/${e.id}`)}
         <p class="muted small">${esc(examLabel(e))} · ${e.num_questions} ข้อ · รหัสการสอบ ${sheetCode(e)}</p>
         ${schoolLogo() && schoolName() ? '' : `<div class="demo-banner">ยังไม่ได้ตั้ง${schoolName() ? '' : 'ชื่อ'}${!schoolName() && !schoolLogo() ? '/' : ''}${schoolLogo() ? '' : 'ตรา'}โรงเรียน — ${db.user().role === 'admin' ? '<a href="#/admin"><b>ตั้งที่หน้าแอดมิน</b></a>' : 'ให้แอดมินตั้งที่หน้าแอดมิน'}</div>`}
+        <details class="card" id="hdr" ${hdrOpen ? 'open' : ''}><summary><b>หัวกระดาษ</b> <span class="muted small">ผู้สอน · ระดับ · วันสอบ · เวลา</span></summary>
+          <label class="f">ผู้สอน<input type="text" id="h-teacher" value="${esc(H0.teacher)}" placeholder="เช่น ครูสมศรี ครูสมชาย" maxlength="120"></label>
+          <label class="f">ระดับ<input type="text" id="h-level" value="${esc(H0.level)}" placeholder="เช่น ม.1/1 - ม.1/7" maxlength="60"></label>
+          <div class="row"><label class="f grow">วันสอบ<input type="date" id="h-date" value="${esc(H0.date)}"></label></div>
+          <div class="row"><label class="f grow">เริ่ม<input type="time" id="h-t1" value="${esc(H0.t1)}"></label><label class="f grow">ถึง<input type="time" id="h-t2" value="${esc(H0.t2)}"></label></div>
+          <button class="btn" id="h-save">บันทึกหัวกระดาษ</button>
+          <p class="muted small" style="margin:0">เว้นว่างได้ · ชื่อโรงเรียนภาษาอังกฤษตั้งที่หน้าแอดมิน</p></details>
         <div class="seg" id="mode"><button data-v="a5x2" class="${a5 ? 'on' : ''}">A4 ได้ 2 ชุด (ตัดครึ่ง)</button><button data-v="a4" class="${a5 ? '' : 'on'}">A4 ชุดเดียว</button></div>
         <div class="seg" id="theme"><button data-v="green" class="${sheetTheme === 'green' ? 'on' : ''}">สีเขียว</button><button data-v="bw" class="${sheetTheme === 'bw' ? 'on' : ''}">ขาวดำ</button></div>
         <div id="print-area" class="${a5 ? 'two-up' : 'one-up'}">${a5
@@ -842,6 +872,14 @@
           } catch (err) { toast(err.message); } finally { b.disabled = false; if (!p.textContent.includes('ยาวเกิน')) p.textContent = ''; }
         };
       }
+      $('#hdr').ontoggle = () => (hdrOpen = $('#hdr').open);
+      $('#h-save').onclick = async () => {
+        const v = k => $('#h-' + k).value.trim(), t1 = v('t1'), t2 = v('t2');
+        const header = { teacher: v('teacher'), level: v('level'), date: v('date'), time: t1 && t2 ? `${t1} – ${t2}` : t1 };
+        $('#h-save').disabled = true;
+        try { await db.updateExam(e.id, { header }); hdrOpen = true; toast('บันทึกหัวกระดาษแล้ว'); viewSheet(e.id); }
+        catch (err) { toast(err.message, 4000); $('#h-save').disabled = false; }
+      };
       $('#mode').onclick = ev => {
         const b = ev.target.closest('[data-v]'); if (!b) return;
         sheetMode = b.dataset.v; try { localStorage.setItem('omr_sheet_mode', sheetMode); } catch (err) { /* ignore */ }
@@ -2171,6 +2209,7 @@ ${e.subject ? e.name + ' ' : ''}(${fmt(maxOf(e))})`, w: 10, align: 'center' })),
             </div>
           </div>
           <label class="f">ชื่อโรงเรียน<input type="text" id="s-name" value="${esc(school.name || '')}" placeholder="เช่น โรงเรียนวารินชำราบ"></label>
+          <label class="f">ชื่อภาษาอังกฤษ (ไม่บังคับ)<input type="text" id="s-name-en" value="${esc(school.name_en || '')}" placeholder="เช่น Warinchamrap School" maxlength="120"></label>
           <button class="btn secondary" id="s-save">บันทึกชื่อโรงเรียน</button>
         </div>
         <div class="card">
@@ -2220,7 +2259,7 @@ ${e.subject ? e.name + ' ' : ''}(${fmt(maxOf(e))})`, w: 10, align: 'center' })),
         role === 'admin' ? 'แอดมินจัดการบัญชีครูและตั้งค่ากลางของโรงเรียนได้' : 'จะเหลือสิทธิ์ครูทั่วไป', 'ยืนยัน'))) return;
       run(() => db.setTeacher(t.id, { role }), 'เปลี่ยนบทบาทแล้ว');
     }));
-    $('#s-save').onclick = () => run(() => db.saveSchool({ name: $('#s-name').value.trim() }), 'บันทึกชื่อโรงเรียนแล้ว');
+    $('#s-save').onclick = () => run(() => db.saveSchool({ name: $('#s-name').value.trim(), name_en: $('#s-name-en').value.trim() }), 'บันทึกชื่อโรงเรียนแล้ว');
     $('#s-logo').onchange = async ev => {
       const f = ev.target.files[0]; if (!f) return;
       try { const data = await shrinkLogo(f); run(() => db.saveSchool({ logo: data }), 'บันทึกตรากลางแล้ว'); }
