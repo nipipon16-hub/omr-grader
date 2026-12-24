@@ -53,17 +53,25 @@
   const loading = (msg = '') => `<div class="center-load"><div class="spinner"></div><p class="muted">${esc(msg)}</p></div>`;
 
   // ------------------------------------------------------------------ OpenCV (โหลดเมื่อจำเป็น ~10MB ครั้งแรก)
-  let cvReady = null;
+  let cvReady = null, cvScript = null;
+  /* โหลดสคริปต์ครั้งเดียวเท่านั้น — ถ้ารอนานแล้วกดลองใหม่ ให้รอตัวเดิมต่อ (โหลดซ้ำจะได้ cv 2 ชุดชนกัน ค้างตอนสร้างกระดาษ)
+     นับเวลาเฉพาะตอนเปิดหน้าอยู่ (แท็บพื้นหลัง/จอดับ เบราว์เซอร์จะชะลอการโหลดมาก) */
   function loadCV() {
     if (cvReady) return cvReady;
     cvReady = new Promise((resolve, reject) => {
-      const s = document.createElement('script'); s.src = OPENCV_URL; s.async = true;
-      s.onerror = () => { cvReady = null; reject(new Error('โหลดตัวตรวจไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วลองใหม่')); };
-      document.head.appendChild(s);
-      const t0 = Date.now();
+      const fail = msg => { cvReady = null; reject(new Error(msg)); };
+      if (!cvScript || cvScript._failed) {
+        if (cvScript) cvScript.remove();
+        cvScript = document.createElement('script'); cvScript.src = OPENCV_URL; cvScript.async = true;
+        cvScript.onerror = () => { cvScript._failed = true; fail('โหลดตัวตรวจไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วลองใหม่'); };
+        document.head.appendChild(cvScript);
+      }
+      const s0 = cvScript; let waited = 0, last = Date.now();
       (function poll() {                 // ไม่ใช้ await กับ Module ของ Emscripten (มี then แปลก ๆ)
+        if (s0._failed) return;
         if (window.cv && window.cv.Mat) return resolve(createOMR(window.cv));
-        if (Date.now() - t0 > 90000) { cvReady = null; return reject(new Error('โหลดตัวตรวจนานเกินไป')); }
+        const now = Date.now(); if (!document.hidden) waited += Math.min(now - last, 1000); last = now;
+        if (waited > 120000) return fail('โหลดตัวตรวจนานเกินไป อินเทอร์เน็ตอาจช้า ลองใหม่อีกครั้ง');
         setTimeout(poll, 100);
       })();
     });
