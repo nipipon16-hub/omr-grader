@@ -246,3 +246,8 @@ create policy "teaching admin update" on public.teaching for update using (publi
 drop policy if exists "teaching admin delete" on public.teaching;
 create policy "teaching admin delete" on public.teaching for delete using (public.is_admin());
 
+
+-- ---------- v8: หัวกระดาษแบบตาราง ----------
+-- ผู้สอน / ระดับ / วันสอบ / เวลา ของการสอบแต่ละชุด และชื่อโรงเรียนภาษาอังกฤษ (รันซ้ำได้)
+alter table public.exams add column if not exists header jsonb not null default '{}'::jsonb;
+alter table public.school_settings add column if not exists name_en text not null default '' check (char_length(name_en) <= 120);

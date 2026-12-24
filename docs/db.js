@@ -5,7 +5,7 @@
   const nowISO = () => new Date().toISOString();
   const TRASH_DAYS = 30;
   const EXAM_FIELDS = ['name', 'subject', 'subject_code', 'class_name', 'term', 'num_questions', 'num_choices', 'num_sets',
-    'answer_key', 'points', 'dropped', 'sheet_code', 'created_at'];
+    'answer_key', 'points', 'dropped', 'sheet_code', 'header', 'created_at'];
   const SUB_FIELDS = ['student_id', 'room', 'exam_set', 'score', 'max_score', 'chosen', 'correct', 'read', 'overrides', 'flags',
     'needs_review', 'created_at', 'updated_at'];
   const STU_FIELDS = ['student_id', 'name', 'class_name', 'number'];
@@ -62,7 +62,7 @@
       const u = data.session && data.session.user;
       if (!u) { profile = null; return null; }
       const [p, s] = await Promise.all([sb.from('profiles').select('*').eq('id', u.id).maybeSingle(),
-        sb.from('school_settings').select('name, logo').eq('id', 1).maybeSingle()]);
+        sb.from('school_settings').select('name, name_en, logo').eq('id', 1).maybeSingle()]);
       if (p.error && isNet(p.error.message)) {            // ออฟไลน์: ใช้ข้อมูลบัญชีที่จำไว้
         const c = cacheGet('me', u.id);
         if (c) { profile = c.profile; school = c.school; return profile; }
