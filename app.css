@@ -212,3 +212,25 @@ body.camera #netbar { bottom: auto; top: calc(78px + env(safe-area-inset-top)); 
 .nav-btn { flex-direction: column; justify-content: center; height: auto; min-height: 76px; padding: 12px 6px; gap: 6px; font-size: 14px; text-align: center; box-shadow: 0 1px 2px rgba(15,23,42,.05); }
 .nav-btn svg { width: 24px; height: 24px; color: var(--blue); }
 .nav-btn:active { transform: scale(.97); }
+/* ช่องวันที่/เวลา: หน้าตาเหมือนช่องอื่น (iPhone ไม่ให้เป็นปุ่มเทาเล็ก ๆ) */
+input[type=date], input[type=time] {
+  -webkit-appearance: none; appearance: none; font: inherit; font-size: 17px; font-weight: 400; height: 52px; min-height: 52px;
+  border-radius: 14px; border: 2px solid var(--line); background: var(--card); padding: 0 14px; color: var(--ink);
+  width: 100%; min-width: 0; display: flex; align-items: center; text-align: left; }
+input[type=date]::-webkit-date-and-time-value, input[type=time]::-webkit-date-and-time-value { text-align: left; margin: 0; }
+input[type=date]:focus, input[type=time]:focus { outline: none; border-color: var(--blue); }
+/* กล่องหัวกระดาษ */
+.hdr summary { display: flex; align-items: baseline; gap: 10px; cursor: pointer; list-style: none; flex-wrap: wrap; }
+.hdr summary::-webkit-details-marker { display: none; }
+.hdr summary::before { content: '▸'; color: var(--blue); font-size: 18px; transition: transform .15s; }
+.hdr[open] summary::before { transform: rotate(90deg); }
+.hdr-t { font-weight: 700; font-size: 17px; }
+.hdr-sum { flex: 1 1 200px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hdr[open] .hdr-sum { display: none; }
+.hdr[open] summary { margin-bottom: 14px; }
+.hdr-grid { display: grid; grid-template-columns: 1fr; gap: 14px; }
+@media (min-width: 640px) { .hdr-grid { grid-template-columns: 1fr 1fr; } }
+div.f { display: flex; flex-direction: column; gap: 6px; font-size: 15px; font-weight: 600; }
+.hdr-time { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; }
+.hdr-time span { font-weight: 400; color: var(--muted, #6B7280); font-size: 15px; }
+.hdr-prev { margin: 14px 0 12px; padding: 10px 14px; border-radius: 12px; background: var(--blue-l); color: #1E3A8A; font-size: 15px; }

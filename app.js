@@ -242,6 +242,8 @@
   const schoolName = () => ((db.school && db.school()) || {}).name || '';
   const schoolLogo = () => ((db.school && db.school()) || {}).logo || null;
   const schoolNameEn = () => (((db.school && db.school()) || {}).name_en || '').trim();
+  /* สรุปหัวกระดาษบรรทัดเดียว (แสดงตอนพับกล่อง / ตัวอย่างก่อนบันทึก) */
+  const hdrSummary = h => [h.teacher, h.level, thaiDate(h.date), h.t1 && h.t2 ? `${h.t1} – ${h.t2}` : h.t1].filter(Boolean).join(' · ') || 'ยังไม่กรอก';
   const TH_MONTHS = ['มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน', 'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'];
   /* '2027-01-05' → 'วันที่ 5 มกราคม 2570' (ค่าอื่นคืนตามเดิม) */
   const thaiDate = d => { const m = String(d || '').match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? `วันที่ ${+m[3]} ${TH_MONTHS[+m[2] - 1]} ${+m[1] + 543}` : String(d || ''); };
@@ -820,12 +822,17 @@
       $app.innerHTML = `${topbar('กระดาษคำตอบ', `/exam/${e.id}`)}
         <p class="muted small">${esc(examLabel(e))} · ${e.num_questions} ข้อ · รหัสการสอบ ${sheetCode(e)}</p>
         ${schoolLogo() && schoolName() ? '' : `<div class="demo-banner">ยังไม่ได้ตั้ง${schoolName() ? '' : 'ชื่อ'}${!schoolName() && !schoolLogo() ? '/' : ''}${schoolLogo() ? '' : 'ตรา'}โรงเรียน — ${db.user().role === 'admin' ? '<a href="#/admin"><b>ตั้งที่หน้าแอดมิน</b></a>' : 'ให้แอดมินตั้งที่หน้าแอดมิน'}</div>`}
-        <details class="card" id="hdr" ${hdrOpen ? 'open' : ''}><summary><b>หัวกระดาษ</b> <span class="muted small">ผู้สอน · ระดับ · วันสอบ · เวลา</span></summary>
-          <label class="f">ผู้สอน<input type="text" id="h-teacher" value="${esc(H0.teacher)}" placeholder="เช่น ครูสมศรี ครูสมชาย" maxlength="120"></label>
-          <label class="f">ระดับ<input type="text" id="h-level" value="${esc(H0.level)}" placeholder="เช่น ม.1/1 - ม.1/7" maxlength="60"></label>
-          <div class="row"><label class="f grow">วันสอบ<input type="date" id="h-date" value="${esc(H0.date)}"></label></div>
-          <div class="row"><label class="f grow">เริ่ม<input type="time" id="h-t1" value="${esc(H0.t1)}"></label><label class="f grow">ถึง<input type="time" id="h-t2" value="${esc(H0.t2)}"></label></div>
-          <button class="btn" id="h-save">บันทึกหัวกระดาษ</button>
+        <details class="card hdr" id="hdr" ${hdrOpen ? 'open' : ''}>
+          <summary><span class="hdr-t">หัวกระดาษ</span><span class="muted small hdr-sum">${esc(hdrSummary(H0))}</span></summary>
+          <div class="hdr-grid">
+            <label class="f">ผู้สอน<input type="text" id="h-teacher" value="${esc(H0.teacher)}" placeholder="เช่น ครูสมศรี ครูสมชาย" maxlength="120"></label>
+            <label class="f">ระดับ / ห้อง<input type="text" id="h-level" value="${esc(H0.level)}" placeholder="เช่น ม.3/1 - ม.3/8" maxlength="60"></label>
+            <label class="f">วันสอบ<input type="date" id="h-date" value="${esc(H0.date)}"></label>
+            <div class="f"><span>เวลาสอบ</span>
+              <div class="hdr-time"><input type="time" id="h-t1" value="${esc(H0.t1)}" aria-label="เวลาเริ่ม"><span>ถึง</span><input type="time" id="h-t2" value="${esc(H0.t2)}" aria-label="เวลาสิ้นสุด"></div></div>
+          </div>
+          <div class="hdr-prev" id="h-prev"></div>
+          <div class="row wrap"><button class="btn" id="h-save">บันทึกหัวกระดาษ</button><button class="btn secondary sm" id="h-clear" type="button">ล้างวันและเวลา</button></div>
           <p class="muted small" style="margin:0">เว้นว่างได้ · ชื่อโรงเรียนภาษาอังกฤษตั้งที่หน้าแอดมิน</p></details>
         <div class="seg" id="mode"><button data-v="a5x2" class="${a5 ? 'on' : ''}">A4 ได้ 2 ชุด (ตัดครึ่ง)</button><button data-v="a4" class="${a5 ? '' : 'on'}">A4 ชุดเดียว</button></div>
         <div class="seg" id="theme"><button data-v="green" class="${sheetTheme === 'green' ? 'on' : ''}">สีเขียว</button><button data-v="bw" class="${sheetTheme === 'bw' ? 'on' : ''}">ขาวดำ</button></div>
@@ -881,6 +888,11 @@
         };
       }
       $('#hdr').ontoggle = () => (hdrOpen = $('#hdr').open);
+      const hv = () => ({ teacher: $('#h-teacher').value.trim(), level: $('#h-level').value.trim(), date: $('#h-date').value, t1: $('#h-t1').value, t2: $('#h-t2').value });
+      const prev = () => { const h = hv(); $('#h-prev').innerHTML = `<span class="muted small">บนกระดาษ:</span> ${esc([thaiDate(h.date) || 'วันสอบ —', h.t1 && h.t2 ? h.t1 + ' – ' + h.t2 : (h.t1 || 'เวลา —')].join(' · '))}`; };
+      ['h-teacher', 'h-level', 'h-date', 'h-t1', 'h-t2'].forEach(id => { $('#' + id).addEventListener('input', prev); $('#' + id).addEventListener('change', prev); });
+      prev();
+      $('#h-clear').onclick = () => { ['h-date', 'h-t1', 'h-t2'].forEach(id => ($('#' + id).value = '')); prev(); };
       $('#h-save').onclick = async () => {
         const v = k => $('#h-' + k).value.trim(), t1 = v('t1'), t2 = v('t2');
         const header = { teacher: v('teacher'), level: v('level'), date: v('date'), time: t1 && t2 ? `${t1} – ${t2}` : t1 };
